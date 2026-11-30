@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
-from ..database import jloads
+from backend.app.database import jloads
 
 
 def _skill_lookup(skills: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:

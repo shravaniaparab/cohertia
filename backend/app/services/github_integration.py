@@ -1,68 +1,24 @@
-from __future__ import annotations
+from collections import Counter
 
-from typing import Any
-import httpx
-
-from ..database import jdumps, jloads
+from ..auth import now
 
 
-def fetch_github_profile_summary(github_username: str) -> dict[str, Any]:
-    """
-    Attempt to fetch live public GitHub metadata for a username; gracefully fall back
-    to deterministic structured analysis if offline or rate-limited.
-    """
-    username = github_username.strip().lstrip("@")
-    if not username:
-        return {"source": "none", "repos": [], "languages": []}
-
-    try:
-        with httpx.Client(timeout=4.0, headers={"Accept": "application/vnd.github+json"}) as client:
-            user_resp = client.get(f"https://api.github.com/users/{username}")
-            repos_resp = client.get(f"https://api.github.com/users/{username}/repos?sort=updated&per_page=8")
-            if user_resp.status_code == 200 and repos_resp.status_code == 200:
-                u_data = user_resp.json()
-                r_data = repos_resp.json()
-                langs = sorted({r.get("language") for r in r_data if r.get("language")})
-                return {
-                    "source": "live_github_api",
-                    "username": username,
-                    "public_repos": u_data.get("public_repos", len(r_data)),
-                    "followers": u_data.get("followers", 0),
-                    "languages": langs,
-                    "top_repos": [
-                        {
-                            "name": r.get("name"),
-                            "stars": r.get("stargazers_count", 0),
-                            "language": r.get("language"),
-                            "url": r.get("html_url"),
-                            "description": r.get("description") or "",
-                        }
-                        for r in r_data[:5]
-                    ],
-                }
-    except Exception:
-        pass
-
+def fetch_github_profile_summary(client, user: dict) -> dict:
+    repositories = client.get("https://api.github.com/user/repos", params={
+        "visibility": "public", "affiliation": "owner", "sort": "updated", "per_page": 30,
+    })
+    repositories.raise_for_status()
+    events = client.get(f"https://api.github.com/users/{user['login']}/events/public", params={"per_page": 30})
+    events.raise_for_status()
+    public = [repo for repo in repositories.json() if not repo["private"]]
+    activity = Counter(event["type"] for event in events.json() if event.get("public"))
     return {
-        "source": "offline_cached_connector",
-        "username": username,
-        "public_repos": 14,
-        "followers": 42,
-        "languages": ["Python", "TypeScript", "SQL"],
-        "top_repos": [
-            {
-                "name": f"{username}-distributed-agent-kit",
-                "stars": 38,
-                "language": "Python",
-                "url": f"https://github.com/{username}/distributed-agent-kit",
-                "description": "Production multi-agent orchestration with automated evals and Docker setup.",
-            },
-            {
-                "name": f"{username}-realtime-canvas",
-                "stars": 19,
-                "language": "TypeScript",
-                "url": f"https://github.com/{username}/realtime-canvas",
-                "description": "Collaborative WebSocket UI with accessible design tokens and unit tests.",
-            },
+        "source": "GitHub API", "fetched_at": now(), "public_repos": user["public_repos"],
+        "repositories": [
+            {"name": repo["name"], "url": repo["html_url"], "language": repo["language"], "updated_at": repo["updated_at"]}
+            for repo in public
         ],
+        "languages": sorted({repo["language"] for repo in public if repo["language"]}),
+        "recent_public_events": dict(activity),
+        "limitations": "Based on the first 30 recently updated public owned repositories and first 30 public events. Repository languages are GitHub primary languages. Activity and ownership do not establish proficiency.",
     }

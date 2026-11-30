@@ -1,94 +1,66 @@
-from __future__ import annotations
+from datetime import date
+from typing import Literal
 
-from datetime import datetime, timezone
-import uuid
 from fastapi import APIRouter, HTTPException
+from pydantic import Field, HttpUrl
 
+from ..auth import Verified, new_id, now
 from ..database import db_session, jdumps, jloads
-from ..models import HackathonCreate
-from ..services.matching import recommend_hackathons_for_team
+from .users import Input, Text, Track
 
-router = APIRouter(prefix="/api/hackathons", tags=["hackathons"])
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+router = APIRouter(prefix="/api/hackathons", tags=["project challenges"])
+Source = Literal["community","platform","organisation","external","ai_generated"]
 
 
-def _serialize_hackathon(r) -> dict:
+class Challenge(Input):
+    title: Text
+    domain: Text
+    problem_statement: str = Field(min_length=10,max_length=5000)
+    source: Source
+    external_url: HttpUrl | None = None
+    deadline: date | None = None
+    desired_skills: list[Text] = Field(default_factory=list,max_length=20)
+    required_tracks: list[Track] = Field(default_factory=list,max_length=6)
+
+
+def serialize(row):
     return {
-        "id": r["id"],
-        "title": r["title"],
-        "organizer": r["organizer"],
-        "sponsor": r["sponsor"],
-        "kind": r["kind"],
-        "domain": r["domain"],
-        "description": r["description"],
-        "problem_statement": r["problem_statement"],
-        "required_tracks": jloads(r["required_tracks_json"], []),
-        "desired_skills": jloads(r["desired_skills_json"], []),
-        "prize_pool": r["prize_pool"],
-        "deadline": r["deadline"],
-        "team_size_min": r["team_size_min"],
-        "team_size_max": r["team_size_max"],
-        "is_external": bool(r["is_external"]),
-        "external_url": r["external_url"],
-        "status": r["status"],
-        "created_at": r["created_at"],
+        **{key:row[key] for key in ("id","title","domain","organizer","problem_statement","external_url","created_at","source")},
+        "deadline": row["deadline"] or None, "desired_skills":jloads(row["desired_skills_json"],[]),
     }
 
 
 @router.get("")
-def list_hackathons(kind: str | None = None):
+def list_challenges(account: Verified, source: Source | None = None, q: str = ""):
+    term = q.strip().casefold()[:100]
     with db_session() as conn:
-        if kind:
-            rows = conn.execute("SELECT * FROM hackathons WHERE kind = ? ORDER BY deadline ASC", (kind,)).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM hackathons ORDER BY deadline ASC").fetchall()
-        return [_serialize_hackathon(r) for r in rows]
-
-
-@router.post("", status_code=201)
-def create_hackathon(payload: HackathonCreate):
-    hid = f"hck_{uuid.uuid4().hex[:8]}"
-    now = _now()
-    with db_session() as conn:
-        conn.execute(
-            """
-            INSERT INTO hackathons (
-                id, title, organizer, sponsor, kind, domain, description, problem_statement,
-                required_tracks_json, desired_skills_json, prize_pool, deadline,
-                team_size_min, team_size_max, is_external, external_url, status, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)
-            """,
-            (
-                hid,
-                payload.title,
-                payload.organizer,
-                payload.sponsor,
-                payload.kind,
-                payload.domain,
-                payload.description,
-                payload.problem_statement,
-                jdumps(payload.required_tracks),
-                jdumps(payload.desired_skills),
-                payload.prize_pool,
-                payload.deadline,
-                payload.team_size_min,
-                payload.team_size_max,
-                1 if payload.is_external else 0,
-                payload.external_url,
-                now,
-            ),
+        rows = conn.execute(
+            """SELECT h.*,p.source FROM hackathons h JOIN published_challenges p ON p.hackathon_id=h.id
+               WHERE h.status='open' AND (? IS NULL OR p.source=?) ORDER BY h.created_at DESC LIMIT 200""", (source,source),
         )
-        row = conn.execute("SELECT * FROM hackathons WHERE id = ?", (hid,)).fetchone()
-        return _serialize_hackathon(row)
+        return [serialize(row) for row in rows if term in f"{row['title']} {row['domain']} {row['problem_statement']}".casefold()]
 
 
-@router.get("/recommend/{team_id}")
-def recommend_for_team(team_id: str):
+@router.post("",status_code=201)
+def create(payload: Challenge, account: Verified):
+    user_id = account["user_id"]
+    if payload.source in {"platform","ai_generated"} and not account["reviewer"]:
+        raise HTTPException(403,"Only platform reviewers can publish with this source.")
+    if payload.source == "organisation" and account["recruiter_status"] != "approved":
+        raise HTTPException(403,"Organisation verification is required.")
+    if payload.source == "external" and not payload.external_url:
+        raise HTTPException(422,"Provide the external event link.")
+    identifier = new_id()
     with db_session() as conn:
-        try:
-            return recommend_hackathons_for_team(conn, team_id)
-        except ValueError as e:
-            raise HTTPException(status_code=404, detail=str(e))
+        publisher = conn.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()[0]
+        if payload.source == "organisation":
+            publisher = conn.execute("SELECT organisation FROM recruiter_requests WHERE user_id=?", (user_id,)).fetchone()[0]
+        conn.execute("""INSERT INTO hackathons(id,title,organizer,kind,domain,description,problem_statement,
+                        required_tracks_json,desired_skills_json,prize_pool,deadline,is_external,external_url,created_at)
+                        VALUES (?,?,?,?,?,'',?,?,?,'',?,?,?,?)""",
+                     (identifier,payload.title,publisher,payload.source,payload.domain,payload.problem_statement,
+                      jdumps(payload.required_tracks),jdumps(payload.desired_skills),payload.deadline.isoformat() if payload.deadline else "",
+                      payload.source=="external",str(payload.external_url) if payload.external_url else None,now()))
+        conn.execute("INSERT INTO published_challenges VALUES (?,?,?)", (identifier,user_id,payload.source))
+        return serialize(conn.execute("""SELECT h.*,p.source FROM hackathons h JOIN published_challenges p
+                                        ON p.hackathon_id=h.id WHERE h.id=?""", (identifier,)).fetchone())

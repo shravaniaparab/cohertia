@@ -1,52 +1,92 @@
 # Cohertia
 
-**Find your team. Build something real. Prove your abilities. Get hired — individually or together.**
+Cohertia helps people find teammates, build projects, demonstrate their skills, and discover career opportunities. The application uses the existing FastAPI, SQLite, React and TypeScript stack and retains Cohertia’s complementary team formation engine.
 
-Cohertia is an AI-powered hackathon team formation, skill verification, and whole-team recruitment platform built with FastAPI, SQLite, NumPy/SciPy, and React + TypeScript.
+## Run locally
 
-## Core Capabilities
+Use Python 3.11 or later with SQLite 3.35 or later, and Node.js 22 or later. Run the backend from the repository root.
 
-1. **Intelligent & Dynamic User Profiling** (`backend/app/routers/users.py`, `backend/app/services/profile_evolution.py`)
-   - Technical and non-technical skills with self-reported ratings vs. evidence-backed verified levels and confidence scores (`0.0–1.0`).
-   - GitHub integration (`backend/app/services/github_integration.py`), time zone, availability hours, communication/working/leadership preferences, and employment preferences.
-   - Privacy/visibility controls (`public`, `recruiters_only`, `team_only`, `private`) and shareable evidence portfolios.
-
-2. **AI-Powered Complementary Team Formation** (`backend/app/services/team_formation.py`)
-   - Multi-objective optimization balancing **skill complementarity**, **personal/leadership compatibility**, **exact UTC working-hour overlap**, **prior collaboration graph edges**, and **verified proficiency**.
-   - Transparent score breakdowns, track coverage radar, and diversity-aware recommendations.
-
-3. **Hackathon & Project Ecosystem + Team Workspaces** (`backend/app/routers/hackathons.py`, `backend/app/routers/teams.py`)
-   - Platform problems, industry-sponsored challenges, research tracks, external hackathons, and custom ideas.
-   - AI-personalized problem recommendations per team.
-   - Full team workspaces: coding & non-coding tasks, milestones, team chat, markdown docs, GitHub/submission tracking with reproducibility scoring, and peer evaluations.
-
-4. **Automated Skill Verification & Anti-Fraud Engine** (`backend/app/services/verification.py`)
-   - Evaluates code quality, tests, PR reviews, and non-coding contributions (UX research, specs, QA reproducibility).
-   - Flags commit-count inflation, deadline burst activity, boilerplate/plagiarism similarity, and unsubstantiated self-claims.
-   - Includes a **Human Review Dispute Queue** (`POST /api/verification/disputes/{id}/resolve`) with full audit logging.
-
-5. **Personalised Job Matching & Consent-Gated Whole-Team Recruitment** (`backend/app/services/matching.py`, `backend/app/routers/recruitment.py`)
-   - Explains why opportunities match, highlights missing qualifications, and links gaps to open hackathons.
-   - Enables employers to discover and hire established teams (subject to every member's explicit consent) with **Blind-Credential Mode** for bias-resistant screening.
-
-## Running Locally
-
-### Backend (FastAPI)
-```powershell
-pip install -r backend/requirements.txt
+```sh
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install -r backend/requirements.txt
+cp .env.example .env
 uvicorn backend.app.main:app --reload --port 8000
 ```
 
-### Frontend (Vite + React + TypeScript)
-```powershell
+Run the frontend in a second terminal.
+
+```sh
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Open `http://localhost:5173` (Vite proxies `/api/*` to `http://127.0.0.1:8000`).
+Open http://localhost:5173. Vite forwards API calls to the backend. Keep `COHERTIA_ORIGIN` identical to the URL you open in your browser. The SQLite database starts without users, teams, challenges, or listings. Set up SMTP or an OAuth provider before creating your first account.
 
-### Verification Tests
-```powershell
-python -m unittest discover -s backend/tests -v
+### Email
+
+Set `COHERTIA_SMTP_HOST`, `COHERTIA_SMTP_PORT`, `COHERTIA_SMTP_FROM`, and any required `COHERTIA_SMTP_USER` and `COHERTIA_SMTP_PASSWORD`. Set `COHERTIA_SMTP_TLS` to `starttls` or `ssl` according to your provider. The `local` setting supports a loopback-only test mail server such as Mailpit.
+
+Registration sends an expiring verification link. Sign in with the account you created when opening the link, then confirm it. This binds the verification action to both the account session and the email link. Password reset links expire after 30 minutes and invalidate existing sessions when used. If delivery fails, the app reports the failure and lets the user request a new link.
+
+### OAuth and GitHub
+
+Set each provider's client ID and secret in `.env`. Configure a web OAuth application with the exact callback matching your Cohertia origin.
+
+| Provider | Variables | Callback |
+| --- | --- | --- |
+| Google | `COHERTIA_GOOGLE_CLIENT_ID`, `COHERTIA_GOOGLE_CLIENT_SECRET` | `<COHERTIA_ORIGIN>/api/auth/oauth/google/callback` |
+| GitHub | `COHERTIA_GITHUB_CLIENT_ID`, `COHERTIA_GITHUB_CLIENT_SECRET` | `<COHERTIA_ORIGIN>/api/auth/oauth/github/callback` |
+
+A provider must attest to a verified email for a new OAuth account. To link a provider to an existing account, sign in first and use the integration controls. Cohertia stores the provider’s account identifier and the GitHub metadata it retrieves. GitHub access tokens are used during authorization and are not retained. Refreshing GitHub data runs authorization again. A failed metadata request leaves the connection intact and labels any previously fetched data with its timestamp.
+
+GitHub data covers the first 30 recently updated public repositories owned by the account and up to 30 recent public events. The languages are each repository’s GitHub primary language. This information describes the account and its public activity.
+
+### Reviewer setup
+
+A deployment operator grants the reviewer role after the person has registered and verified their account.
+
+```sh
+python -m backend.app.admin reviewer@your-domain.example
 ```
+
+Append `--revoke` to remove reviewer access. Complete staff onboarding to see the Reviews area. Reviewers verify organisation affiliation and evidence manually, record their rationale, and resolve disputes in the Reviews area. A second reviewer is required to resolve a dispute. A self-selected recruiter or organiser role lets someone request verification. Approval grants publishing and recruiting access.
+
+## Build and deploy
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run build
+uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+The backend serves the built frontend and API on the same origin. Run it behind an HTTPS reverse proxy, set `COHERTIA_ORIGIN` to the exact public HTTPS origin, and put `COHERTIA_DB` on a persistent local volume. Forward client IPs only from a trusted proxy for correct rate limiting. Set request body limits at the proxy, allowing at least 5 MiB for team evidence files. Use SMTP credentials supplied through the deployment secret store. Configure a backup and restore process for SQLite and test it before opening the instance to users.
+
+The app creates its schema and runs the numbered SQL migrations in `backend/app/migrations/` at startup. Each applied migration is recorded in `schema_migrations`. To run the same migration step separately with the configured environment:
+
+```sh
+python -c 'from backend.app.database import init_db; init_db()'
+```
+
+The default database path is `backend/cohertia-live.db`. The prototype’s committed database contained synthetic profiles and activity. Start with a new database and move authentic records only after confirming ownership, consent, and provenance. Additive migrations preserve the base workspace tables but do not convert prototype personas into sign-in accounts. Keep database snapshots out of the source tree.
+
+Sessions use HttpOnly, SameSite cookies, require HTTPS outside loopback development, and have a renewable seven-day lifetime and a thirty-day absolute limit. Team membership, recruiter approval, and reviewer access are enforced by the API. Recruiter visibility is opt-in. Team discovery requires a real project submission and consent from every current member. Files uploaded as project evidence are stored in SQLite and served as downloads to current team members.
+
+## Testing
+
+```sh
+python -m unittest discover -s backend/tests -v
+npm --prefix frontend run build
+```
+
+The API suite starts temporary databases and checks registration, verification, account deletion, session expiry and renewal, OAuth state and linking, rate limits, onboarding, matching consent, workspace access, project submissions, evidence disputes, and recruiter visibility. Provider callbacks and SMTP failure cases use test doubles. Prototype fixture files are under `backend/tests/fixtures/` and are excluded from live startup.
+
+## Scope and dependencies
+
+- Matching is initiated from Discover. It ranks compatible pool members using the existing solver, profile skills and work preferences, then records a proposal. All participants must consent before a workspace is created. Match results depend on who has opted in. The solver uses approximate quarter-hour schedule overlap and current time-zone offsets.
+- Cohertia records completed tasks, uploads and submissions on profiles. Contributors can attach a recorded submission or received peer review to skill evidence. Skill classifications reflect human review of actual supporting work or external assessment results. The app does not deliver or score coding assessments itself.
+- Verified employers publish their own listings and application links. Listings can be closed by their publisher. No external job feeds are configured. Applications are completed at the publisher’s URL.
+- Messages are authenticated team conversations. They refresh on demand. Separate direct messaging and real-time delivery are outside this release.
+- Profile pictures use user-provided image URLs. Project evidence files are limited to 5 MiB each and 50 MiB per team.
+- SQLite is suitable for a single deployment on a persistent volume. A horizontally scaled deployment needs a shared database, asset storage, and operational capacity testing. Configure production email and OAuth credentials and validate each provider callback before launch.

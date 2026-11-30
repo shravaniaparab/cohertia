@@ -28,24 +28,14 @@ COMM_COMPAT = {
 
 
 def _parse_window_utc(active_window: str, tz_offset: float) -> set[int]:
-    """Convert local active window like '18:00-23:00' + tz_offset into UTC hour slots (0..23)."""
+    """Return UTC quarter-hour slots whose midpoint is in the user's local window."""
     try:
-        start_str, end_str = active_window.split("-")
-        start_h = int(start_str.split(":")[0])
-        end_h = int(end_str.split(":")[0])
-    except Exception:
-        start_h, end_h = 18, 23
-
-    if end_h <= start_h:
-        local_hours = list(range(start_h, 24)) + list(range(0, end_h))
-    else:
-        local_hours = list(range(start_h, end_h))
-
-    if not local_hours:
-        local_hours = [18, 19, 20, 21, 22]
-
-    utc_hours = {int((h - tz_offset) % 24) for h in local_hours}
-    return utc_hours
+        start, end = [int(h) * 60 + int(m) for h, m in (part.split(":") for part in active_window.split("-"))]
+    except ValueError:
+        return set()
+    duration = (end - start) % 1440
+    offset = round(tz_offset * 60)
+    return {slot for slot in range(96) if (slot * 15 + 7 + offset - start) % 1440 < duration}
 
 
 def _effective_skill_score(skill: dict[str, Any]) -> float:
@@ -90,8 +80,8 @@ def _score_candidate_team(
         tv = _user_track_vector(m, tracks)
         for j, t in enumerate(tracks):
             track_matrix[idx, j] = tv[t]
-        best_j = int(np.argmax(track_matrix[idx])) if len(tracks) > 0 else 0
-        member_primary_tracks.append(tracks[best_j] if tracks else "general")
+        best_j = int(np.argmax(track_matrix[idx]))
+        member_primary_tracks.append(tracks[best_j] if track_matrix[idx, best_j] else "general")
 
     track_coverage: dict[str, dict[str, Any]] = {}
     covered_scores: list[float] = []
@@ -147,6 +137,7 @@ def _score_candidate_team(
     # 2. Personal & Professional Compatibility
     comm_pairs: list[float] = []
     interest_pairs: list[float] = []
+    work_pairs: list[float] = []
     prior_edges: list[dict[str, Any]] = []
     edge_bonus = 0.0
 
@@ -155,6 +146,11 @@ def _score_candidate_team(
             u1, u2 = members[i], members[j]
             c1, c2 = u1["communication_style"], u2["communication_style"]
             comm_pairs.append(COMM_COMPAT.get((c1, c2), COMM_COMPAT.get((c2, c1), 0.78)))
+
+            same_goal = u1["goal"] == u2["goal"] or "flexible" in (u1["goal"], u2["goal"])
+            same_collaboration = u1["collaboration_preference"] == u2["collaboration_preference"]
+            same_style = u1["working_style"] == u2["working_style"]
+            work_pairs.append((int(same_goal) + int(same_collaboration) + int(same_style)) / 3)
 
             i1 = {x.lower() for x in u1["domain_interests"]}
             i2 = {x.lower() for x in u2["domain_interests"]}
@@ -198,15 +194,15 @@ def _score_candidate_team(
 
     compatibility_score = min(
         1.0,
-        max(0.0, 0.35 * comm_score + 0.28 * interest_score + 0.37 * lead_balance + edge_bonus + domain_bonus),
+        max(0.0, 0.27 * comm_score + 0.28 * interest_score + 0.20 * lead_balance + 0.25 * float(np.mean(work_pairs)) + edge_bonus + domain_bonus),
     )
 
     # 3. Timezone & Availability Overlap
     utc_sets = [_parse_window_utc(m["active_window"], m["timezone_offset"]) for m in members]
     group_overlap = set.intersection(*utc_sets) if utc_sets else set()
-    pairwise_overlaps = [len(utc_sets[i] & utc_sets[j]) for i in range(k) for j in range(i + 1, k)]
+    pairwise_overlaps = [len(utc_sets[i] & utc_sets[j]) / 4 for i in range(k) for j in range(i + 1, k)]
     avg_pair_overlap = float(np.mean(pairwise_overlaps)) if pairwise_overlaps else 4.0
-    tz_overlap_score = min(1.0, 0.55 * (len(group_overlap) / 3.0) + 0.45 * (avg_pair_overlap / 4.0))
+    tz_overlap_score = min(1.0, 0.55 * (len(group_overlap) / 12.0) + 0.45 * (avg_pair_overlap / 4.0))
 
     hours = [m["availability_hours"] for m in members]
     hours_std = float(np.std(hours))
@@ -243,13 +239,13 @@ def _score_candidate_team(
 
     sorted_utc = sorted(group_overlap)
     overlap_window_str = (
-        f"{sorted_utc[0]:02d}:00-{(sorted_utc[-1] + 1) % 24:02d}:00 UTC" if sorted_utc else "Async handoff (0h full-group overlap)"
+        f"{sorted_utc[0] // 4:02d}:{sorted_utc[0] % 4 * 15:02d}–{(sorted_utc[-1] + 1) // 4 % 24:02d}:{(sorted_utc[-1] + 1) % 4 * 15:02d} UTC" if sorted_utc else "Async handoff (0h full-group overlap)"
     )
 
     rationale = [
         f"Covers {sum(1 for v in track_coverage.values() if v['coverage'] >= 0.55)}/{len(tracks)} core tracks with distinct primary owners.",
         lead_note,
-        f"Shared sync window: {len(group_overlap)}h/day ({overlap_window_str}); avg pairwise overlap {avg_pair_overlap:.1f}h/day.",
+        f"Shared sync window: {len(group_overlap) / 4:g}h/day ({overlap_window_str}); avg pairwise overlap {avg_pair_overlap:.1f}h/day.",
     ]
     if prior_edges:
         rationale.append(f"Proven collaboration history between {len(prior_edges)} member pair(s).")
@@ -289,7 +285,7 @@ def _score_candidate_team(
         "track_coverage": track_coverage,
         "matched_desired_skills": matched_desired,
         "missing_desired_skills": missing_desired,
-        "utc_overlap_hours": len(group_overlap),
+        "utc_overlap_hours": len(group_overlap) / 4,
         "overlap_window_utc": overlap_window_str,
         "prior_collaborations": prior_edges,
         "rationale": rationale,
@@ -297,23 +293,30 @@ def _score_candidate_team(
 
 
 def _load_users_for_formation(conn, pool_ids: list[str] | None = None) -> list[dict[str, Any]]:
-    rows = conn.execute("SELECT * FROM users").fetchall()
+    rows = conn.execute("""SELECT u.*,p.details_json FROM users u LEFT JOIN profile_details p ON p.user_id=u.id""").fetchall()
     users: list[dict[str, Any]] = []
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
     for r in rows:
-        if pool_ids and r["id"] not in pool_ids:
+        if pool_ids is not None and r["id"] not in pool_ids:
             continue
+        details = jloads(r["details_json"])
+        timezone = details.get("personal", {}).get("timezone")
+        offset = datetime.now(ZoneInfo(timezone)).utcoffset().total_seconds() / 3600 if timezone else r["timezone_offset"]
         users.append(
             {
                 "id": r["id"],
                 "name": r["name"],
                 "headline": r["headline"],
-                "timezone_offset": r["timezone_offset"],
+                "timezone_offset": offset,
                 "availability_hours": r["availability_hours"],
                 "active_window": r["active_window"],
                 "communication_style": r["communication_style"],
                 "working_style": r["working_style"],
                 "leadership_preference": r["leadership_preference"],
                 "collaboration_preference": r["collaboration_preference"],
+                "goal": details.get("collaboration", {}).get("goal", "flexible"),
                 "domain_interests": jloads(r["domain_interests_json"], []),
                 "skills": jloads(r["skills_json"], []),
                 "collaboration_score": r["collaboration_score"],
@@ -370,7 +373,7 @@ def form_optimal_teams(conn, req: TeamFormationRequest) -> dict[str, Any]:
 
     scored_candidates: list[tuple[float, tuple[str, ...], dict[str, Any]]] = []
 
-    if total_combos <= 3500:
+    if total_combos <= 1000:
         for combo in itertools.combinations(other_users, k_choose):
             team_list = ([anchor_user] + list(combo)) if anchor_user else list(combo)
             res = _score_candidate_team(team_list, req, collab_edges)
@@ -380,7 +383,7 @@ def form_optimal_teams(conn, req: TeamFormationRequest) -> dict[str, Any]:
         # Scalable greedy + randomized swap local search for large candidate pools
         rng = np.random.default_rng(42)
         seen: set[tuple[str, ...]] = set()
-        for _ in range(1500):
+        for _ in range(700):
             chosen_idx = rng.choice(len(other_users), size=k_choose, replace=False)
             team_list = ([anchor_user] + [other_users[i] for i in chosen_idx]) if anchor_user else [other_users[i] for i in chosen_idx]
             ids = tuple(sorted(m["id"] for m in team_list))

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from ..database import jdumps, jloads
+from backend.app.database import jdumps, jloads
 
 
 def _now_iso() -> str:

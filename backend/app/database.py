@@ -1,10 +1,13 @@
 import json
+import os
+
+from . import config
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Generator
 
-DB_PATH = Path(__file__).resolve().parent.parent / "cohertia.db"
+DB_PATH = Path(os.getenv("COHERTIA_DB", str(Path(__file__).resolve().parent.parent / "cohertia-live.db")))
 
 
 def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
@@ -12,6 +15,7 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
     return conn
 
 
@@ -288,6 +292,21 @@ def init_db(db_path: Path | None = None) -> None:
             );
             """
         )
+
+    with db_session(db_path) as conn:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY)")
+        for migration in sorted(Path(__file__).with_name("migrations").glob("*.sql")):
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT 1 FROM schema_migrations WHERE version = ?", (migration.name,)).fetchone():
+                statement = ""
+                for line in migration.read_text().splitlines():
+                    statement += line + "\n"
+                    if sqlite3.complete_statement(statement):
+                        conn.execute(statement)
+                        statement = ""
+                conn.execute("INSERT INTO schema_migrations VALUES (?)", (migration.name,))
+            conn.commit()
 
 
 def jloads(val: str | None, default: Any = None) -> Any:

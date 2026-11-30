@@ -4,9 +4,9 @@ from datetime import datetime, timezone
 import uuid
 from typing import Any
 
-from ..database import jdumps, jloads
-from ..models import DisputeCreate, DisputeResolve, RepoVerificationRequest
-from .profile_evolution import recompute_user_profile
+from backend.app.database import jdumps, jloads
+from .prototype_models import DisputeCreate, DisputeResolve, RepoVerificationRequest
+from .prototype_profile_evolution import recompute_user_profile
 
 
 def _now_iso() -> str:

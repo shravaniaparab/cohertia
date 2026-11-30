@@ -1,0 +1,17 @@
+# Prototype audit and implementation
+
+The GitHub default branch contains a README. The prototype under review was on `master` at `061a80a5072cc9eb8674663ec2351386c9a9db54`. This work uses that prototype as its base.
+
+| Area | Finding | Implementation |
+| --- | --- | --- |
+| Startup and repository | Startup seeded fictional accounts, recruiters, teams, evidence and openings. A prepopulated SQLite file, a Python environment, generated frontend output and Node dependencies were committed. | Default to a fresh database, add versioned SQL migrations, stop tracking generated dependencies and data, and isolate demo source in test fixtures. |
+| Authentication and frontend identity | No credential, session, verification or recovery system. The React shell picked a fictional builder and allowed identity switching. | Implement account registration, verification, recovery, session rotation, provider integration, safe account linking, and verified-user navigation. |
+| Authorisation and privacy | User, workspace, evidence, recruitment and governance routes were unauthenticated. Request fields and query parameters could select identities and visibility modes. | Derive identity from the session. Enforce ownership, team membership, staff roles and profile consent. Disable the prototype governance summaries. |
+| Profile and GitHub | Profiles exposed simulated scores and professional history. Failed GitHub requests generated invented repositories and counts. | Save each onboarding step, expose profile editing, record authorisation and public metadata from GitHub, and surface provider failures. |
+| Team formation | The solver searched the full database. A client could create a team and assign members without consent. | Reuse the solver with a verified, opted-in pool. Persist proposals and participant decisions in a transaction. Add waiting states, departure and replacement flows. |
+| Projects | Workspaces existed, but member IDs in several mutations were trusted and submission scores came from fixed defaults. | Verify workspace membership on each endpoint, derive authors from the session, persist challenges, tasks, milestones, files, submissions and reviews, and record actual activity on profiles. |
+| Skill evidence | Client-supplied metrics and default assessment inputs could create misleading scores. Any caller could resolve a dispute. | Record source, evidence, limitations and review dates. Give authorised reviewers a review queue and independent dispute decisions. |
+| Recruiting | Publishing and candidate discovery had no real recruiter approval. Listings could omit source or application URLs. Team offers lacked authenticated consent. | Verify organisation affiliation, require real listing information, match against user preferences, enforce opt-in and use each member’s authenticated decision. |
+| Interaction and design | The public journey was missing, and the administrative interface exposed seeded personas and example form inputs. Some flows depended on hardcoded IDs. | Redesign the public and authenticated frontend with resumable setup, readable forms, role-based navigation, explicit empty states and real API mutations. |
+
+Implementation order was database isolation and authentication, profiles and onboarding, consent-based matching, workspace activity, evidence and recruiter permissions, then test coverage and setup documentation. The README describes credential-dependent checks and remaining deployment limits.

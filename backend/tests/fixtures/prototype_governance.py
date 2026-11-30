@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from ..database import db_session, jloads
+from backend.app.database import db_session, jloads
 
 router = APIRouter(prefix="/api/governance", tags=["governance"])
 

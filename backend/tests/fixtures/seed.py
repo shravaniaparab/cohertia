@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from .database import db_session, jdumps
-from .services.profile_evolution import recompute_user_profile
+from backend.app.database import db_session, jdumps
+from .prototype_profile_evolution import recompute_user_profile
 
 
 def _sk(

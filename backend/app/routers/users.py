@@ -1,225 +1,242 @@
-from __future__ import annotations
+from datetime import datetime
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from datetime import datetime, timezone
-import uuid
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
 
+from ..auth import Verified, now
 from ..database import db_session, jdumps, jloads
-from ..models import UserCreate, UserUpdate
-from ..services.github_integration import fetch_github_profile_summary
-from ..services.profile_evolution import recompute_user_profile, serialize_user
 
-router = APIRouter(prefix="/api/users", tags=["users"])
-
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+router = APIRouter(prefix="/api/users", tags=["profiles"])
+Role = Literal["student","developer","designer","researcher","recruiter","organiser"]
+Track = Literal["backend","frontend","ai_ml","product_design","devops_security","leadership_ops"]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)]
+TimeWindow = Annotated[str, StringConstraints(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
 
 
-@router.get("")
-def list_users(
-    viewer_mode: str = Query("owner"),
-    blind_mode: bool = Query(False),
-    track: str | None = None,
-):
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Skill(Input):
+    name: Text
+    track: Track
+    proficiency: Literal["learning","practising","experienced","advanced"]
+    priority: Literal["primary","secondary"]
+
+
+class Roles(Input):
+    roles: list[Role] = Field(min_length=1, max_length=6)
+
+
+class Personal(Input):
+    name: Text
+    headline: Text
+    bio: str = Field(default="", max_length=2000)
+    country: ShortText = ""
+    timezone: Text = "UTC"
+    education: str = Field(default="", max_length=1600)
+    experience: str = Field(default="", max_length=1600)
+    experience_years: float = Field(default=0, ge=0, le=80)
+    languages: list[Text] = Field(default_factory=list, max_length=15)
+    portfolio: list[HttpUrl] = Field(default_factory=list, max_length=10)
+    picture: HttpUrl | None = None
+
+
+class Skills(Input):
+    skills: list[Skill] = Field(max_length=40)
+    interests: list[Text] = Field(default_factory=list, max_length=20)
+    domains: list[Text] = Field(default_factory=list, max_length=20)
+    learning: list[Text] = Field(default_factory=list, max_length=20)
+    previous_experience: str = Field(default="", max_length=1600)
+
+
+class Integration(Input):
+    linkedin: HttpUrl | None = None
+    portfolio: HttpUrl | None = None
+
+
+class Collaboration(Input):
+    hours: int = Field(ge=1, le=80)
+    team_size: int = Field(ge=2, le=6)
+    communication: Literal["balanced","async_structured","sync_collaborative"]
+    commitment: Literal["short_project","ongoing","flexible"]
+    experience_level: Literal["new_to_projects","some_projects","experienced"]
+    goal: Literal["learn","compete","build","flexible"]
+    working_hours: TimeWindow
+    working_style: Literal["deep_focus","rapid_iteration","research_driven","user_centric"] = "rapid_iteration"
+    leadership: Literal["lead","co_lead","specialist","facilitator"] = "specialist"
+    collaboration: Literal["pair_programming","autonomous_modules","cross_functional_sprints"] = "cross_functional_sprints"
+
+
+class Career(Input):
+    looking_for: list[Literal["full_time","internship","remote","international","research","freelance"]] = Field(default_factory=list, max_length=6)
+    preferred_roles: list[Text] = Field(default_factory=list, max_length=15)
+    min_salary_usd: int | None = Field(default=None, ge=0, le=10000000)
+    preferred_locations: list[Text] = Field(default_factory=list, max_length=20)
+
+
+class Privacy(Input):
+    share_candidate: bool
+    share_evidence: bool
+    share_team: bool
+
+
+SECTIONS = {
+    "roles": (1, Roles), "personal": (2, Personal), "skills": (3, Skills),
+    "integration": (4, Integration), "collaboration": (5, Collaboration), "career": (6, Career),
+}
+OPTIONAL = {"integration","career"}
+SELF_RATINGS = {"learning": 1, "practising": 2, "experienced": 4, "advanced": 5}
+
+
+def profile(conn, user_id: str) -> dict:
+    row = conn.execute(
+        """SELECT u.name,u.headline,p.* FROM profile_details p JOIN users u ON u.id=p.user_id
+           WHERE p.user_id=?""", (user_id,),
+    ).fetchone()
+    integrations = conn.execute(
+        "SELECT provider,summary_json,connected_at FROM external_accounts WHERE user_id=?", (user_id,),
+    ).fetchall()
+    activity = conn.execute(
+        """SELECT kind,title,created_at FROM project_activity
+           WHERE user_id=? ORDER BY created_at DESC LIMIT 50""", (user_id,),
+    ).fetchall()
+    return {
+        "id": user_id, "name": row["name"], "headline": row["headline"], "roles": jloads(row["roles_json"], []),
+        "step": row["step"], "onboarded": bool(row["completed_at"]), "details": jloads(row["details_json"]),
+        "privacy": {key: bool(row[key]) for key in ("share_candidate","share_evidence","share_team")},
+        "integrations": {item["provider"]: {**jloads(item["summary_json"]), "connected_at": item["connected_at"]} for item in integrations},
+        "activity": [dict(item) for item in activity],
+    }
+
+
+@router.get("/me")
+def get_profile(account: Verified):
     with db_session() as conn:
-        rows = conn.execute("SELECT * FROM users ORDER BY collaboration_score DESC, name ASC").fetchall()
-        out = [serialize_user(r, viewer_mode=viewer_mode, blind_mode=blind_mode) for r in rows]
-        if track:
-            out = [u for u in out if any(s.get("track") == track for s in u["skills"])]
-        return out
+        return profile(conn, account["user_id"])
 
 
-@router.get("/{user_id}")
-def get_user(user_id: str, viewer_mode: str = Query("owner"), blind_mode: bool = Query(False)):
+def save_section(conn, user_id: str, section: str, value: Input):
+    position, _ = SECTIONS[section]
+    row = conn.execute("SELECT * FROM profile_details WHERE user_id=?", (user_id,)).fetchone()
+    if row["step"] < position:
+        raise HTTPException(409, "Complete the previous onboarding steps first.")
+    details = jloads(row["details_json"])
+    data = value.model_dump(mode="json")
+    if section == "roles":
+        conn.execute("UPDATE profile_details SET roles_json=? WHERE user_id=?", (jdumps(list(dict.fromkeys(value.roles))), user_id))
+    elif section == "personal":
+        try:
+            offset = datetime.now(ZoneInfo(value.timezone)).utcoffset().total_seconds() / 3600
+        except (ValueError, ZoneInfoNotFoundError):
+            raise HTTPException(422, "Choose a valid IANA time zone, such as Europe/London.") from None
+        conn.execute("UPDATE users SET name=?,headline=?,bio=?,country=?,timezone_offset=?,experience_years=?,updated_at=? WHERE id=?",
+                     (value.name,value.headline,value.bio,value.country,offset,value.experience_years,now(),user_id))
+    elif section == "skills":
+        unique = {skill.name.casefold(): skill for skill in value.skills}
+        if len(unique) != len(value.skills):
+            raise HTTPException(422, "List each skill once.")
+        skills = [{"name": item.name, "track": item.track, "self_rating": SELF_RATINGS[item.proficiency]} for item in value.skills]
+        conn.execute("UPDATE users SET skills_json=?,domain_interests_json=?,updated_at=? WHERE id=?",
+                     (jdumps(skills),jdumps(list(dict.fromkeys(value.domains + value.interests))),now(),user_id))
+    elif section == "collaboration":
+        if value.working_hours[:5] == value.working_hours[6:]:
+            raise HTTPException(422, "Choose different start and end times.")
+        conn.execute("""UPDATE users SET availability_hours=?,active_window=?,communication_style=?,working_style=?,
+                        leadership_preference=?,collaboration_preference=?,updated_at=? WHERE id=?""",
+                     (value.hours,value.working_hours,value.communication,value.working_style,value.leadership,value.collaboration,now(),user_id))
+        conn.execute("UPDATE matching_pool SET team_size=? WHERE user_id=?", (value.team_size,user_id))
+    elif section == "career":
+        conn.execute("UPDATE users SET employment_prefs_json=?,updated_at=? WHERE id=?", (jdumps(data),now(),user_id))
+    details[section] = data
+    conn.execute("UPDATE profile_details SET details_json=?,step=MAX(step,?) WHERE user_id=?",
+                 (jdumps(details), position+1, user_id))
+
+
+@router.put("/me/onboarding/roles")
+def save_roles(value: Roles, account: Verified):
+    return put("roles", value, account)
+
+
+@router.put("/me/onboarding/personal")
+def save_personal(value: Personal, account: Verified):
+    return put("personal", value, account)
+
+
+@router.put("/me/onboarding/skills")
+def save_skills(value: Skills, account: Verified):
+    return put("skills", value, account)
+
+
+@router.put("/me/onboarding/integration")
+def save_integration(value: Integration, account: Verified):
+    return put("integration", value, account)
+
+
+@router.put("/me/onboarding/collaboration")
+def save_collaboration(value: Collaboration, account: Verified):
+    return put("collaboration", value, account)
+
+
+@router.put("/me/onboarding/career")
+def save_career(value: Career, account: Verified):
+    return put("career", value, account)
+
+
+def put(section, value, account):
     with db_session() as conn:
-        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="User not found")
-        user_data = serialize_user(row, viewer_mode=viewer_mode, blind_mode=blind_mode)
-
-        ev_rows = conn.execute(
-            "SELECT * FROM skill_evidence WHERE user_id = ? ORDER BY created_at DESC", (user_id,)
-        ).fetchall()
-        evidence = [
-            {
-                "id": e["id"],
-                "skill_name": e["skill_name"],
-                "source_type": e["source_type"],
-                "title": e["title"],
-                "description": e["description"],
-                "artifact_url": None if blind_mode else e["artifact_url"],
-                "is_non_coding": bool(e["is_non_coding"]),
-                "metrics": jloads(e["metrics_json"], {}),
-                "quality_score": e["quality_score"],
-                "confidence": e["confidence"],
-                "anomaly_flags": jloads(e["anomaly_flags_json"], []),
-                "status": e["status"],
-                "created_at": e["created_at"],
-            }
-            for e in ev_rows
-        ]
-
-        team_rows = conn.execute(
-            """
-            SELECT t.id, t.name, t.project_title, t.status, t.collaboration_score, tm.role_in_team
-            FROM team_members tm
-            JOIN teams t ON t.id = tm.team_id
-            WHERE tm.user_id = ?
-            """,
-            (user_id,),
-        ).fetchall()
-
-        peer_rows = conn.execute(
-            "SELECT * FROM peer_evaluations WHERE evaluatee_id = ? ORDER BY created_at DESC",
-            (user_id,),
-        ).fetchall()
-
-        show_peers = viewer_mode == "owner" or user_data["visibility_settings"].get("show_peer_reviews", True)
-        return {
-            **user_data,
-            "evidence": evidence,
-            "teams": [dict(t) for t in team_rows],
-            "peer_evaluations": [
-                {
-                    "id": p["id"],
-                    "team_id": p["team_id"],
-                    "technical_rating": p["technical_rating"],
-                    "collaboration_rating": p["collaboration_rating"],
-                    "non_coding_rating": p["non_coding_rating"],
-                    "communication_rating": p["communication_rating"],
-                    "feedback": p["feedback"],
-                    "created_at": p["created_at"],
-                }
-                for p in peer_rows
-            ]
-            if show_peers
-            else [],
-        }
+        conn.execute("BEGIN IMMEDIATE")
+        save_section(conn, account["user_id"], section, value)
+        return profile(conn, account["user_id"])
 
 
-@router.post("", status_code=201)
-def create_user(payload: UserCreate):
-    user_id = f"usr_{uuid.uuid4().hex[:8]}"
-    now = _now()
+@router.post("/me/onboarding/{section}/skip")
+def skip(section: str, account: Verified):
+    if section not in OPTIONAL:
+        raise HTTPException(422, "This step is required.")
+    user_id = account["user_id"]
     with db_session() as conn:
-        conn.execute(
-            """
-            INSERT INTO users (
-                id, name, headline, bio, location, country, timezone_offset, availability_hours,
-                active_window, communication_style, working_style, leadership_preference,
-                collaboration_preference, experience_years, career_ambitions, domain_interests_json,
-                skills_json, employment_prefs_json, integrations_json, past_achievements_json,
-                visibility_settings_json, collaboration_score, reliability_score, skill_history_json,
-                created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.82, 0.85, ?, ?, ?)
-            """,
-            (
-                user_id,
-                payload.name,
-                payload.headline,
-                payload.bio,
-                payload.location,
-                payload.country,
-                payload.timezone_offset,
-                payload.availability_hours,
-                payload.active_window,
-                payload.communication_style,
-                payload.working_style,
-                payload.leadership_preference,
-                payload.collaboration_preference,
-                payload.experience_years,
-                payload.career_ambitions,
-                jdumps(payload.domain_interests),
-                jdumps([s.model_dump() for s in payload.skills]),
-                jdumps(payload.employment_prefs.model_dump()),
-                jdumps(payload.integrations.model_dump()),
-                jdumps(payload.past_achievements),
-                jdumps(payload.visibility_settings.model_dump()),
-                jdumps(
-                    [
-                        {
-                            "timestamp": now[:10],
-                            "verified_skill_count": 0,
-                            "avg_verified_level": 0.0,
-                            "collaboration_score": 0.82,
-                            "reliability_score": 0.85,
-                        }
-                    ]
-                ),
-                now,
-                now,
-            ),
+        conn.execute("BEGIN IMMEDIATE")
+        saved = jloads(conn.execute("SELECT details_json FROM profile_details WHERE user_id=?", (user_id,)).fetchone()[0])
+        if section not in saved:
+            save_section(conn,user_id,section,SECTIONS[section][1]())
+        return profile(conn,user_id)
+
+
+@router.post("/me/onboarding/complete")
+def complete(account: Verified):
+    with db_session() as conn:
+        result = conn.execute(
+            """UPDATE profile_details SET completed_at=COALESCE(completed_at,?)
+               WHERE user_id=? AND step=7""", (now(),account["user_id"]),
         )
-        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        return serialize_user(row)
+        if not result.rowcount:
+            raise HTTPException(409, "Finish the onboarding steps first.")
+        return profile(conn, account["user_id"])
 
 
-@router.patch("/{user_id}")
-def update_user(user_id: str, payload: UserUpdate):
+@router.put("/me/privacy")
+def update_privacy(payload: Privacy, account: Verified):
     with db_session() as conn:
-        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="User not found")
-
-        updates: dict[str, str | float | int] = {}
-        simple_fields = [
-            "headline",
-            "bio",
-            "location",
-            "timezone_offset",
-            "availability_hours",
-            "active_window",
-            "communication_style",
-            "working_style",
-            "leadership_preference",
-            "collaboration_preference",
-            "career_ambitions",
-        ]
-        for f in simple_fields:
-            val = getattr(payload, f)
-            if val is not None:
-                updates[f] = val
-
-        if payload.domain_interests is not None:
-            updates["domain_interests_json"] = jdumps(payload.domain_interests)
-        if payload.skills is not None:
-            updates["skills_json"] = jdumps([s.model_dump() for s in payload.skills])
-        if payload.employment_prefs is not None:
-            updates["employment_prefs_json"] = jdumps(payload.employment_prefs.model_dump())
-        if payload.integrations is not None:
-            updates["integrations_json"] = jdumps(payload.integrations.model_dump())
-        if payload.past_achievements is not None:
-            updates["past_achievements_json"] = jdumps(payload.past_achievements)
-        if payload.visibility_settings is not None:
-            updates["visibility_settings_json"] = jdumps(payload.visibility_settings.model_dump())
-
-        if updates:
-            updates["updated_at"] = _now()
-            set_clause = ", ".join(f"{k} = ?" for k in updates.keys())
-            conn.execute(
-                f"UPDATE users SET {set_clause} WHERE id = ?",
-                (*updates.values(), user_id),
-            )
-
-        recompute_user_profile(conn, user_id)
-        updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        return serialize_user(updated)
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("UPDATE profile_details SET share_candidate=?,share_evidence=?,share_team=? WHERE user_id=?",
+                     (payload.share_candidate,payload.share_evidence,payload.share_team,account["user_id"]))
+        if not payload.share_team:
+            conn.execute("""UPDATE team_recruitment_offers SET status='cancelled' WHERE status='awaiting_member_consent'
+                            AND team_id IN (SELECT team_id FROM team_members WHERE user_id=?)""", (account["user_id"],))
+        return profile(conn, account["user_id"])
 
 
-@router.post("/{user_id}/sync-github")
-def sync_github(user_id: str, github_username: str | None = None):
+@router.delete("/me/integrations/{provider}")
+def disconnect(provider: Literal["github","google"], account: Verified):
     with db_session() as conn:
-        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="User not found")
-        integrations = jloads(row["integrations_json"], {})
-        uname = github_username or integrations.get("github_username") or row["name"].lower().replace(" ", "")
-        summary = fetch_github_profile_summary(uname)
-        integrations["github_username"] = uname
-        integrations["github_stats"] = summary
-        conn.execute(
-            "UPDATE users SET integrations_json = ?, updated_at = ? WHERE id = ?",
-            (jdumps(integrations), _now(), user_id),
-        )
-        return {"user_id": user_id, "integrations": integrations}
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT password_hash FROM accounts WHERE user_id=?", (account["user_id"],)).fetchone()["password_hash"]:
+            other = conn.execute("SELECT 1 FROM external_accounts WHERE user_id=? AND provider<>?", (account["user_id"],provider)).fetchone()
+            if not other:
+                raise HTTPException(409, "Set a password or connect another sign-in provider first.")
+        conn.execute("DELETE FROM external_accounts WHERE user_id=? AND provider=?", (account["user_id"],provider))
+        return profile(conn, account["user_id"])
