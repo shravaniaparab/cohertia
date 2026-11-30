@@ -25,3 +25,7 @@ build/
 
 # Logs
 *.log
+.local-venv/
+*.db-wal
+*.db-shm
+*.tsbuildinfo
