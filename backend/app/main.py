@@ -19,7 +19,14 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Cohertia API", version="2.0.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(
+    title="Cohertia API",
+    version="2.0.0",
+    lifespan=lifespan,
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_url="/openapi.json"
+)
 
 
 @app.middleware("http")
@@ -35,7 +42,10 @@ async def protect_browser_requests(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options","DENY")
     if request.url.path.startswith("/api/"):
         response.headers.setdefault("Cache-Control","no-store")
-    elif response.headers.get("content-type", "").startswith("text/html"):
+    elif (
+    response.headers.get("content-type", "").startswith("text/html")
+    and request.url.path not in {"/docs", "/redoc"}
+):
         response.headers.setdefault("Content-Security-Policy",
                                     "default-src 'self'; img-src 'self' https: http:; "
                                     "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
