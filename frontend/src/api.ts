@@ -1,0 +1,32 @@
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+export async function request<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
+  const file = data instanceof Blob;
+  const response = await fetch('/api' + path, {
+    method,
+    credentials: 'same-origin',
+    headers: data === undefined ? undefined : { 'Content-Type': file ? 'application/octet-stream' : 'application/json' },
+    body: data === undefined ? undefined : file ? data : JSON.stringify(data),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = result?.detail;
+    const message = typeof detail === 'string' ? detail : Array.isArray(detail)
+      ? detail.map(item => [item.field?.replace(/_/g, ' '), item.message].filter(Boolean).join(' — ')).join(' ')
+      : 'Cohertia could not complete the request. Please try again.';
+    if (response.status === 401 && !['/auth/me','/auth/login'].includes(path)) {
+      window.dispatchEvent(new Event('cohertia-session-ended'));
+    }
+    throw new ApiError(message, response.status);
+  }
+  return result as T;
+}
+
+export function go(route: string) { window.location.hash = route; }
+export function split(value: string) { return value.split(',').map(item => item.trim()).filter(Boolean); }
+export function label(value: string) { return value.replace(/_/g, ' '); }
+export function dates(value: string) {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value.length === 10 ? value + 'T12:00:00' : value));
+}

@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Node.js
+node_modules/
+dist/
+build/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+.venv-new/
+
+# Local database
+*.db
+*.sqlite3
+
+# IDE
+.vscode/
+.idea/
+
+# Logs
+*.log
+.local-venv/
+*.db-wal
+*.db-shm
+*.tsbuildinfo
+
+.venv-new/
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
