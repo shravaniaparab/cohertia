@@ -131,6 +131,39 @@ class CohertiaAPI(unittest.TestCase):
         self.assertFalse(builder.delete(saved).json()["saved"])
         self.assertEqual(builder.get("/api/challenges?saved=true").json(), [])
 
+    def test_challenge_matching_selects_complementary_opted_in_members(self):
+        builder, _, _ = self.register("match-anchor")
+        peer, _, _ = self.register("match-similar")
+        frontend, _, _ = self.register("match-complement")
+        self.onboard(builder, "Backend anchor")
+        self.onboard(peer, "Backend peer")
+        self.onboard(frontend, "Frontend peer", track="frontend")
+        created = builder.post("/api/hackathons", json={"title":"Education challenge", "domain":"Education", "source":"community",
+            "problem_statement":"Publish an accessible learning tool.", "required_tracks":["backend","frontend"], "desired_skills":["Python","React"]})
+        challenge_id = created.json()["id"]
+        interest = f"/api/matching/challenges/{challenge_id}/interest"
+        search = f"/api/matching/search?challenge_id={challenge_id}"
+        self.assertEqual(builder.put(interest, json={"team_size":2}).status_code, 200)
+        self.assertEqual(frontend.post("/api/matching/pool").status_code, 200)
+        self.assertEqual(builder.post(search).json()["state"], "waiting")
+        for person in (peer,frontend):
+            self.assertTrue(person.put(interest, json={"team_size":2}).json()["interested"])
+        result = builder.post(search)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["state"], "proposed")
+        proposal = builder.get("/api/matching").json()["proposals"][0]
+        self.assertEqual(proposal["challenge_title"], "Education challenge")
+        self.assertEqual({member["name"] for member in proposal["members"]}, {"Backend anchor", "Frontend peer"})
+        decision = f"/api/matching/proposals/{proposal['id']}/decision"
+        self.assertEqual(peer.post(decision, json={"decision":"accepted"}).status_code, 404)
+        self.assertEqual(builder.get("/api/teams").json(), [])
+        team = frontend.post(decision, json={"decision":"accepted"}).json()["team_id"]
+        self.assertEqual(builder.get("/api/teams").json()[0]["hackathon_id"], challenge_id)
+        self.assertEqual(peer.get(f"/api/challenges?team_id={team}").status_code, 404)
+        recommendations = frontend.get(f"/api/challenges?team_id={team}&recommended=true").json()
+        self.assertEqual(recommendations[0]["id"], challenge_id)
+        self.assertIn("Matches your interest in Education", recommendations[0]["reasons"])
+
     def test_registration_tokens_and_sessions(self):
         self.assertEqual(self.client.get("/api/health").status_code,200)
         self.assertEqual(self.client.get("/api/teams").status_code,401)

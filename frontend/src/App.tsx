@@ -121,7 +121,8 @@ export function App() {
     </div> : <ChooseRole account={account} reload={reload}/>}</main>
   </div>;
 
-  const current = route.startsWith('settings?') ? 'settings' : route || 'home';
+  const [page, query = ''] = route.split('?');
+  const current = page || 'home';
   const mode = account.active_workspace;
   const commonLinks = [['notifications','Notifications',Bell],['settings','Settings',Settings2]] as const;
   const overview = ['home','Overview',House] as const;
@@ -130,7 +131,7 @@ export function App() {
     ['publish-event','Publish a challenge',Building2] as const,...commonLinks] : mode === 'reviewer' ? [overview,
     ['organiser-review','Organiser verification',ShieldCheck] as const,['challenge-review','External challenge review',Compass] as const,...commonLinks] : [overview,...commonLinks];
   const builderViews = {
-    challenges:<ChallengeDiscovery/>, discover:<Discover account={account}/>, team:<MyTeam/>, projects:<Projects account={account}/>, messages:<Messages/>,
+    challenges:<ChallengeDiscovery key={query} teamId={new URLSearchParams(query).get('team')}/>, discover:<Discover account={account}/>, team:<MyTeam/>, projects:<Projects account={account}/>, messages:<Messages/>,
     opportunities:<Opportunities/>, evidence:<EvidencePage/>, profile:<ProfilePage onSaved={() => void reload().catch(() => {})}/>,
     integration:<ProfilePage integration onSaved={() => void reload().catch(() => {})}/>,
   };

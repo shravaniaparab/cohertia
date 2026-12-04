@@ -114,4 +114,8 @@ The test suite exercises submission and review with a real [archived NASA Space 
 | Kaggle | Reviewed official links. The official competition tooling is available, but feed credentials, permission to republish, and live ingestion are unverified. [Kaggle competition documentation](https://www.kaggle.com/docs/competitions) |
 | MLH, Unstop, HackerEarth and independent organisers | Reviewed official links when the source can be confirmed. No approved and tested feed is configured. |
 
-Scheduled synchronisation, automatic withdrawal detection, and live adapters need a permitted source and integration tests. Older imported links without a review record carry a warning. Recommendations currently use individual profiles. Team recommendations and challenge-first matching are separate work.
+Scheduled synchronisation, automatic withdrawal detection, and live adapters need a permitted source and integration tests. Older imported links without a review record carry a warning.
+
+### Matching around a challenge
+
+Builders can join matching for a particular challenge independently of the general pool. The existing optimizer proposes consenting builders with complementary tracks, taking known team-size bounds, listed skills, commitment and schedule compatibility into account. A successful proposal attaches the challenge to the project and displays official links when available. Proposals explain skill coverage, gaps and estimated overlap. Team projects link to challenge recommendations based on the team’s aggregate interests and listed skills. Match scores currently use self-reported skills. Cohertia does not infer eligibility or register the team with an external organiser.

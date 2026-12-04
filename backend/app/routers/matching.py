@@ -1,11 +1,13 @@
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..auth import Verified, new_id, notify, now, rate_limit, require_member, timestamp
 from ..database import db_session, jdumps, jloads
 from ..models import TeamFormationRequest
+from ..services.challenges import LISTINGS, availability
 from ..services.team_formation import STANDARD_TRACKS, form_optimal_teams
 
 router = APIRouter(prefix="/api/matching", tags=["team matching"])
@@ -13,6 +15,49 @@ router = APIRouter(prefix="/api/matching", tags=["team matching"])
 
 class Decision(BaseModel):
     decision: Literal["accepted", "declined"]
+
+
+class ChallengeInterest(BaseModel):
+    team_size: int = Field(ge=2, le=6)
+
+
+def matchable_challenge(conn, challenge_id, size=None):
+    at = datetime.now(UTC)
+    challenge = conn.execute(LISTINGS + ' AND h.id=?', (challenge_id,)).fetchone()
+    if not challenge or (challenge['source'] == 'external' and not challenge['metadata_id']):
+        raise HTTPException(404, 'Reviewed challenge not found.')
+    if availability(challenge, at) == 'archived':
+        raise HTTPException(409, 'This challenge is archived.')
+    if size and (challenge['metadata_id'] or challenge['source'] == 'organisation'):
+        if (challenge['team_size_min'] and size < challenge['team_size_min']) or (challenge['team_size_max'] and size > challenge['team_size_max']):
+            raise HTTPException(422, 'Choose a size allowed by the challenge.')
+    return challenge
+
+
+@router.put('/challenges/{challenge_id}/interest')
+def join_challenge(challenge_id: str, value: ChallengeInterest, account: Verified):
+    user_id = account['user_id']
+    with db_session() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        matchable_challenge(conn, challenge_id, value.team_size)
+        ready = conn.execute('SELECT completed_at FROM profile_details WHERE user_id=?', (user_id,)).fetchone()[0]
+        if not ready or current_team(conn, user_id) or open_proposal(conn, user_id):
+            raise HTTPException(409, 'Finish builder setup and resolve any existing team or proposal first.')
+        conn.execute('''INSERT INTO challenge_matching_requests(id,user_id,hackathon_id,desired_team_size,status,created_at)
+            VALUES (?,?,?,?,'active',?) ON CONFLICT(user_id,hackathon_id) WHERE status='active'
+            DO UPDATE SET desired_team_size=excluded.desired_team_size''', (new_id(), user_id, challenge_id, value.team_size, now()))
+    return {'interested': True}
+
+
+@router.delete('/challenges/{challenge_id}/interest')
+def leave_challenge(challenge_id: str, account: Verified):
+    with db_session() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        conn.execute("UPDATE challenge_matching_requests SET status='cancelled' WHERE user_id=? AND hackathon_id=? AND status='active'",
+                     (account['user_id'], challenge_id))
+        conn.execute('''UPDATE team_proposals SET status='cancelled' WHERE status='pending' AND hackathon_id=?
+            AND id IN (SELECT proposal_id FROM proposal_members WHERE user_id=?)''', (challenge_id, account['user_id']))
+    return {'interested': False}
 
 
 def clear_expired(conn):
@@ -42,10 +87,13 @@ def status(account: Verified):
     with db_session() as conn:
         pool = conn.execute("SELECT * FROM matching_pool WHERE user_id=?", (user_id,)).fetchone()
         proposals = conn.execute(
-            """SELECT p.*,m.decision FROM team_proposals p JOIN proposal_members m ON m.proposal_id=p.id
+            """SELECT p.*,m.decision,h.title AS challenge_title FROM team_proposals p JOIN proposal_members m ON m.proposal_id=p.id
+               LEFT JOIN hackathons h ON h.id=p.hackathon_id
                WHERE m.user_id=? ORDER BY p.created_at DESC LIMIT 30""", (user_id,),
         ).fetchall()
         team = current_team(conn,user_id)
+        challenge_interests = [dict(row) for row in conn.execute('''SELECT r.hackathon_id,h.title,r.desired_team_size FROM challenge_matching_requests r
+            JOIN hackathons h ON h.id=r.hackathon_id WHERE r.user_id=? AND r.status='active' ORDER BY r.created_at DESC''', (user_id,))]
         items = []
         for proposal in proposals:
             state = "expired" if proposal["status"] == "pending" and proposal["expires_at"] <= timestamp() else proposal["status"]
@@ -58,10 +106,10 @@ def status(account: Verified):
                 )]
                 rationale = jloads(proposal["rationale_json"], [])
             items.append({"id":proposal["id"], "status":state, "decision":proposal["decision"],
-                          "team_id":proposal["team_id"], "members":members, "rationale":rationale,
+                          "team_id":proposal["team_id"], "members":members, "rationale":rationale, "challenge_title":proposal["challenge_title"],
                           "created_at":proposal["created_at"],"expires_at":proposal["expires_at"]})
     return {"in_pool": bool(pool), "team_size": pool["team_size"] if pool else None,
-            "team_id": team["id"] if team else None, "proposals":items}
+            "team_id": team["id"] if team else None, "proposals":items, "challenge_interests": challenge_interests}
 
 
 @router.post("/pool")
@@ -87,9 +135,12 @@ def leave_pool(account: Verified):
     return status(account)
 
 
-def compatible_candidates(conn, size: int, anchor: str, commitment: str):
+def compatible_candidates(conn, size: int, anchor: str, commitment: str, challenge_id: str | None):
     rows = conn.execute(
-        """SELECT p.user_id,d.details_json FROM matching_pool p JOIN accounts a ON a.user_id=p.user_id
+        """WITH pool AS (
+             SELECT user_id,team_size,joined_at FROM matching_pool WHERE ? IS NULL
+             UNION ALL SELECT user_id,desired_team_size,created_at FROM challenge_matching_requests WHERE hackathon_id=? AND status='active'
+           ) SELECT p.user_id,d.details_json FROM pool p JOIN accounts a ON a.user_id=p.user_id
            JOIN profile_details d ON d.user_id=p.user_id
            WHERE p.user_id<>? AND p.team_size=? AND a.verified_at IS NOT NULL AND d.completed_at IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM team_members m JOIN teams t ON t.id=m.team_id
@@ -98,7 +149,7 @@ def compatible_candidates(conn, size: int, anchor: str, commitment: str):
                            WHERE m.user_id=p.user_id AND t.status='pending')
            AND NOT EXISTS (SELECT 1 FROM proposal_members m JOIN team_proposals t ON t.id=m.proposal_id
                            WHERE m.user_id=p.user_id AND t.creator_id=? AND m.decision='declined' AND t.expires_at>?)
-           ORDER BY p.joined_at LIMIT 300""", (anchor,size,anchor,timestamp()),
+           ORDER BY p.joined_at,p.user_id LIMIT 300""", (challenge_id,challenge_id,anchor,size,anchor,timestamp()),
     )
     result = []
     for row in rows:
@@ -109,7 +160,7 @@ def compatible_candidates(conn, size: int, anchor: str, commitment: str):
 
 
 @router.post("/search")
-def search(request: Request, account: Verified, replacement_team_id: str | None = None):
+def search(request: Request, account: Verified, replacement_team_id: str | None = None, challenge_id: str | None = None):
     user_id = account["user_id"]
     rate_limit(request,"team-search",30,user_id)
     with db_session() as conn:
@@ -118,6 +169,9 @@ def search(request: Request, account: Verified, replacement_team_id: str | None 
         if open_proposal(conn,user_id):
             raise HTTPException(409, "Respond to your current proposal before searching again.")
         personal = jloads(conn.execute("SELECT details_json FROM profile_details WHERE user_id=?", (user_id,)).fetchone()[0])
+        challenge = None
+        if replacement_team_id and challenge_id:
+            raise HTTPException(422, 'Choose either challenge matching or a replacement for an existing team.')
         if replacement_team_id:
             require_member(conn,replacement_team_id,user_id)
             roster = [r[0] for r in conn.execute("SELECT user_id FROM team_members WHERE team_id=?", (replacement_team_id,))]
@@ -126,12 +180,17 @@ def search(request: Request, account: Verified, replacement_team_id: str | None 
                 raise HTTPException(409, "This team has a full roster or a pending proposal.")
         else:
             roster = [user_id]
-            pool = conn.execute("SELECT team_size FROM matching_pool WHERE user_id=?", (user_id,)).fetchone()
+            pool = (conn.execute("SELECT desired_team_size FROM challenge_matching_requests WHERE user_id=? AND hackathon_id=? AND status='active'", (user_id, challenge_id)).fetchone()
+                    if challenge_id else conn.execute("SELECT team_size FROM matching_pool WHERE user_id=?", (user_id,)).fetchone())
             if not pool:
-                raise HTTPException(409, "Join the matching pool first.")
-            size = pool["team_size"]
+                raise HTTPException(409, "Join matching for this challenge first." if challenge_id else "Join the matching pool first.")
+            size = pool[0]
+            if challenge_id:
+                if current_team(conn, user_id):
+                    raise HTTPException(409, 'You already have an active team.')
+                challenge = matchable_challenge(conn, challenge_id, size)
         commitment = personal["collaboration"]["commitment"]
-        candidates = compatible_candidates(conn,size,user_id,commitment)
+        candidates = compatible_candidates(conn,size,user_id,commitment,challenge_id)
         if len(candidates) < size-len(roster):
             return {"state":"waiting","message":"There aren’t enough available people with compatible team-size and commitment preferences yet."}
         proposal_id = new_id()
@@ -146,10 +205,14 @@ def search(request: Request, account: Verified, replacement_team_id: str | None 
             )
         else:
             preferences = personal.get("skills", {})
+            tracks = jloads(challenge['required_tracks_json'], []) if challenge else []
+            official_skills = jloads(challenge['official_skills_json'], []) if challenge else []
+            desired_skills = (official_skills or jloads(challenge['desired_skills_json'], []) or jloads(challenge['inferred_skills_json'], [])
+                              if challenge else preferences.get('learning', []))
             recommendation = form_optimal_teams(conn, TeamFormationRequest(
                 team_size=size, anchor_user_id=user_id, candidate_pool_ids=roster+candidates,
-                num_recommendations=1, required_tracks=STANDARD_TRACKS, desired_skills=preferences.get("learning", []),
-                domain_focus=next(iter(preferences.get("domains", [])), ""),
+                num_recommendations=1, required_tracks=tracks or STANDARD_TRACKS, desired_skills=desired_skills,
+                domain_focus=challenge['domain'] if challenge else next(iter(preferences.get("domains", [])), ""),
                 weight_verified_proficiency=0,
             ))["recommendations"][0]
         people = [jloads(conn.execute("SELECT details_json FROM profile_details WHERE user_id=?",
@@ -167,10 +230,19 @@ def search(request: Request, account: Verified, replacement_team_id: str | None 
         if len(communication) == 1:
             rationale.append("Everyone listed the same communication preference.")
         rationale.append(f"Estimated whole-team working-hours overlap is {recommendation['utc_overlap_hours']} hours per day.")
+        expiry = timestamp() + 7 * 86400
+        if challenge:
+            for key, message in [('matched_desired_skills','Challenge skills covered'), ('missing_desired_skills','Skills to develop or find')]:
+                if recommendation[key]:
+                    rationale.append(message + ': ' + ', '.join(recommendation[key]) + '.')
+            rationale.append('Skill coverage uses self-reported skills. Check official eligibility before registering separately.')
+            cutoff = challenge['submission_deadline'] or challenge['event_ends_at']
+            if cutoff:
+                expiry = min(expiry, int(datetime.fromisoformat(cutoff).timestamp()))
         conn.execute("""INSERT INTO team_proposals
-                        (id, creator_id, existing_team_id, team_id, rationale_json, status, created_at, expires_at)
-                        VALUES (?,?,?,NULL,?,'pending',?,?)""",
-                     (proposal_id,user_id,replacement_team_id,jdumps(rationale),now(),timestamp()+7*86400))
+                        (id, creator_id, existing_team_id, team_id, rationale_json, status, created_at, expires_at, hackathon_id)
+                        VALUES (?,?,?,NULL,?,'pending',?,?,?)""",
+                     (proposal_id,user_id,replacement_team_id,jdumps(rationale),now(),expiry,challenge_id))
         for member in recommendation["members"]:
             candidate = member["user_id"]
             conn.execute("INSERT INTO proposal_members VALUES (?,?,?,?)",
@@ -205,6 +277,13 @@ def decide(proposal_id: str, payload: Decision, account: Verified):
             return {"status":"declined"}
         if any(member["decision"] != "accepted" for member in members):
             return {"status":"pending"}
+        challenge_id = proposal['hackathon_id']
+        if challenge_id:
+            try:
+                matchable_challenge(conn, challenge_id, len(members))
+            except HTTPException:
+                conn.execute("UPDATE team_proposals SET status='cancelled' WHERE id=?", (proposal_id,))
+                return {'status': 'cancelled'}
         team_id = proposal["existing_team_id"] or new_id()
         if not proposal["existing_team_id"]:
             conn.execute(
@@ -220,6 +299,10 @@ def decide(proposal_id: str, payload: Decision, account: Verified):
             conn.execute("INSERT INTO team_members VALUES (?,?,?,?) ON CONFLICT(team_id,user_id) DO NOTHING",
                          (team_id,member_id,member["role"],now()))
             conn.execute("DELETE FROM matching_pool WHERE user_id=?", (member_id,))
+            conn.execute("""UPDATE challenge_matching_requests SET status=CASE WHEN hackathon_id=? THEN 'matched' ELSE 'cancelled' END
+                            WHERE user_id=? AND status='active'""", (challenge_id,member_id))
             notify(conn,member_id,"team","Everyone accepted. Your team workspace is ready.")
+        if challenge_id:
+            conn.execute('UPDATE teams SET hackathon_id=? WHERE id=?', (challenge_id, team_id))
         conn.execute("UPDATE team_proposals SET status='formed',team_id=? WHERE id=?", (team_id,proposal_id))
     return {"status":"formed","team_id":team_id}

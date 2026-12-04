@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { dates, label, request, split } from '../api';
+import { Matching } from '../types';
 import { Area, Empty, Field, Form, Notice, PageTitle, Resource, Select, str, useAction, useResource } from '../components/UI';
 
 const categories = [['external_hackathon','External hackathons'],['partner_hackathon','Cohertia partner hackathons'],
@@ -32,9 +33,15 @@ function OfficialLinks({ listing }: { listing: Pick<Listing, 'official_url' | 'r
   </div>;
 }
 
-function ListingCard({ item, reload }: { item: Listing; reload: () => void }) {
+function ListingCard({ item, reload, matching, refreshMatching, teamId }: { item: Listing; reload: () => void;
+    matching?: Matching; refreshMatching: () => void; teamId: string | null }) {
   const action = useAction();
+  const [matchingMessage,setMatchingMessage] = useState('');
   const external = item.category === 'external_hackathon';
+  const interested = matching?.challenge_interests.find(interest => interest.hackathon_id === item.id);
+  const matchable = item.status !== 'archived' && (!external || Boolean(item.last_verified_at));
+  const minimum = Math.max(2,item.team_min ?? 2);
+  const maximum = Math.min(6,item.team_max ?? 6);
   return <article className="listing">
     <p className="muted">{categories.find(([key]) => key === item.category)?.[1]} · {item.domain} · {statuses.find(([key]) => key === item.status)?.[1]}</p>
     <h2>{item.title}</h2>
@@ -54,6 +61,22 @@ function ListingCard({ item, reload }: { item: Listing; reload: () => void }) {
     {item.reasons.length > 0 && <ul className="rationale">{item.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>}
     {item.freshness_warning && <Notice message={item.freshness_warning}/>}
     {external && <><p className="muted">Register and submit through the original organiser’s process. {item.status === 'archived' && 'This listing is retained for reference and practice.'}</p><OfficialLinks listing={item}/></>}
+    {matchable && minimum <= maximum && matching && !matching.team_id && <div className="section narrow">
+      {!interested ? <Form button="Join challenge matching" submit={async fields => {
+        await request(`/matching/challenges/${item.id}/interest`,'PUT',{team_size:Number(str(fields,'team_size'))}); refreshMatching();
+      }}><Field name="team_size" label="Preferred team size" type="number" value={Math.max(minimum,Math.min(maximum,matching.team_size ?? minimum))} required min={minimum} max={maximum}/></Form>
+      : <div className="actions">
+        <button className="button" disabled={action.pending || matching.proposals.some(proposal => proposal.status === 'pending')} onClick={() => action.run(async () => {
+          const outcome = await request<{message?:string}>(`/matching/search?challenge_id=${item.id}`,'POST'); refreshMatching();
+          setMatchingMessage(outcome.message || 'A proposal is available in Find teammates.');
+        })}>Find teammates for this challenge</button>
+        <button className="secondary" disabled={action.pending} onClick={() => action.run(async () => {
+          await request(`/matching/challenges/${item.id}/interest`,'DELETE'); refreshMatching();
+        },'You left matching for this challenge.')}>Leave challenge matching</button>
+      </div>}
+      {matchingMessage && <p role="status">{matchingMessage}</p>}
+    </div>}
+    {teamId && matching?.team_id === teamId && matchable && <p><a href="#projects">Choose a challenge in your team project settings</a></p>}
     <div className="actions"><button className="secondary" disabled={action.pending} onClick={() => action.run(async () => {
       await request(`/challenges/${item.id}/saved`, item.saved ? 'DELETE' : 'PUT'); reload();
     })}>{item.saved ? 'Remove saved challenge' : 'Save challenge'}</button></div><Notice {...action.notice}/>
@@ -89,17 +112,19 @@ function SubmitListing({ close }: { close: () => void }) {
   </section>;
 }
 
-export function ChallengeDiscovery() {
-  const [filters, setFilters] = useState('');
+export function ChallengeDiscovery({ teamId = null }: { teamId?: string | null }) {
+  const [filters, setFilters] = useState(teamId ? `?team_id=${encodeURIComponent(teamId)}&recommended=true` : '');
   const [suggesting, setSuggesting] = useState(false);
   const resource = useResource<Listing[]>('/challenges' + filters);
+  const matching = useResource<Matching>('/matching');
   return <>
-    <PageTitle title="Discover challenges" description="Explore reviewed official listings and projects from the Cohertia community.">
+    <PageTitle title={teamId ? 'Challenges for your team' : 'Discover challenges'} description="Explore reviewed official listings and projects from the Cohertia community.">
       <button className="secondary" onClick={() => setSuggesting(!suggesting)}>{suggesting ? 'Close suggestion' : 'Suggest an official link'}</button>
     </PageTitle>
     {suggesting && <SubmitListing close={() => setSuggesting(false)}/>}
     <Form button="Apply filters" submit={async fields => {
       const params = new URLSearchParams();
+      if (teamId) params.set('team_id',teamId);
       for (const key of ['q','source','domain','skill','eligibility','format','category','status']) {
         const value = str(fields,key);
         if (value) params.set(key,value);
@@ -121,11 +146,22 @@ export function ChallengeDiscovery() {
         <Field name="before" label="Deadline on or before" type="date"/>
       </div>
       <div className="actions"><label className="check"><input name="saved" type="checkbox"/> Saved only</label>
-        <label className="check"><input name="recommended" type="checkbox"/> Recommended for me</label></div>
+        <label className="check"><input name="recommended" type="checkbox" defaultChecked={Boolean(teamId)}/> Recommended for {teamId ? 'my team' : 'me'}</label></div>
     </Form>
-    <section className="section"><Resource resource={resource}>{items => items.length ? items.map(item => <ListingCard key={item.id} item={item} reload={resource.reload}/>)
+    <section className="section"><Resource resource={resource}>{items => items.length ? items.map(item => <ListingCard key={item.id} item={item} reload={resource.reload} matching={matching.data} refreshMatching={matching.reload} teamId={teamId}/>)
       : <Empty title="No matching challenges">Try fewer filters, browse archived challenges, or suggest an official link.</Empty>}</Resource></section>
   </>;
+}
+
+export function ProjectChallenge({ id }: { id: string }) {
+  const resource = useResource<Listing>('/challenges/'+ id);
+  return <Resource resource={resource}>{item => <section className="section"><h2>{item.title}</h2>
+    <p>{item.source_platform}{item.organiser ? ` · ${item.organiser}` : ''}</p>
+    {item.official_skills.length > 0 && <p>Official skills · {item.official_skills.join(', ')}</p>}
+    {item.eligibility && <p>Eligibility · {item.eligibility}</p>}
+    {item.submission_deadline && <p>Official submission deadline · {displayTime(item.submission_deadline)}</p>}
+    {item.official_url && <><OfficialLinks listing={item}/><p>Send your official entry through the organiser. Cohertia records your team’s work here.</p></>}
+  </section>}</Resource>;
 }
 
 export function ChallengeReview() {

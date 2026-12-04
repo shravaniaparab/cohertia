@@ -4,7 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import AwareDatetime, Field, HttpUrl, field_validator, model_validator
 
-from ..auth import Reviewer, Verified, new_id, notify, now, rate_limit
+from ..auth import Reviewer, Verified, new_id, notify, now, rate_limit, require_member
 from ..database import db_session, jdumps, jloads
 from ..services.challenges import LISTINGS, canonical_url, iso_utc, serialize_challenge
 from .users import Input, ShortText, Text
@@ -64,12 +64,21 @@ def discover(account: Verified, q: str = Query('', max_length=150), source: str 
              domain: str = Query('', max_length=100), skill: str = Query('', max_length=100),
              eligibility: str = Query('', max_length=100), format: EventFormat | None = None,
              category: Category | None = None, status: ChallengeStatus | None = None,
-             before: AwareDatetime | None = None, saved: bool = False, recommended: bool = False):
+             before: AwareDatetime | None = None, saved: bool = False, recommended: bool = False, team_id: str | None = None):
     user_id = account['user_id']
     at = datetime.now(UTC)
     with db_session() as conn:
         saved_ids = {row[0] for row in conn.execute('SELECT hackathon_id FROM saved_challenges WHERE user_id=?', (user_id,))}
         details = jloads(conn.execute('SELECT details_json FROM profile_details WHERE user_id=?', (user_id,)).fetchone()[0])
+        if team_id:
+            require_member(conn, team_id, user_id)
+            combined = {key: [] for key in ('skills', 'interests', 'domains', 'learning')}
+            for row in conn.execute('''SELECT d.details_json FROM profile_details d JOIN team_members m USING(user_id)
+                        WHERE m.team_id=?''', (team_id,)):
+                skills = jloads(row[0]).get('skills', {})
+                for key, items in combined.items():
+                    items.extend(skills.get(key, []))
+            details = {'skills': combined}
         listings = [serialize_challenge(row, at, saved_ids, details) for row in conn.execute(LISTINGS + ' ORDER BY h.created_at DESC,h.id')]
     result = []
     for listing in listings:
@@ -94,6 +103,15 @@ def discover(account: Verified, q: str = Query('', max_length=150), source: str 
     elif not status and not saved:
         result.sort(key=lambda listing: listing['status'] == 'archived')
     return result[:200]
+
+
+@router.get('/{challenge_id}')
+def details(challenge_id: str, account: Verified):
+    with db_session() as conn:
+        row = conn.execute(LISTINGS + ' AND h.id=?', (challenge_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Challenge not found.')
+        return serialize_challenge(row, datetime.now(UTC), set(), {})
 
 
 @router.put('/{challenge_id}/saved')
