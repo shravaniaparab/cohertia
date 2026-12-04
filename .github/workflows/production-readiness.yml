@@ -14,6 +14,7 @@ concurrency:
 jobs:
   backend-and-frontend:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
@@ -52,7 +53,7 @@ jobs:
             -e COHERTIA_DATA_MOUNT=/var/data \
             -e COHERTIA_DB=/var/data/cohertia/cohertia.db \
             cohertia-ci
-          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 2 \
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 2 --max-time 5 \
             --header 'Host: cohertia.example.org' http://127.0.0.1:10000/api/health
           curl --fail --silent --show-error --header 'Host: cohertia.example.org' http://127.0.0.1:10000/ > /dev/null
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
@@ -60,7 +61,7 @@ jobs:
           test "$status" = 404
           docker exec --user 10001:10001 cohertia-ci python -m backend.app.backup create /var/data/cohertia/check.db
           docker restart cohertia-ci
-          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 2 \
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 2 --max-time 5 \
             --header 'Host: cohertia.example.org' http://127.0.0.1:10000/api/health
           docker exec --user 10001:10001 cohertia-ci python -m backend.app.backup check /var/data/cohertia/check.db
       - if: failure()
