@@ -10,7 +10,7 @@ from ..auth import Verified, now
 from ..database import db_session, jdumps, jloads
 
 router = APIRouter(prefix="/api/users", tags=["profiles"])
-Role = Literal["student","developer","designer","researcher","recruiter","organiser"]
+Role = Literal["student","developer","designer","researcher","working_professional","other","recruiter","organiser"]
 Track = Literal["backend","frontend","ai_ml","product_design","devops_security","leadership_ops"]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)]
@@ -29,7 +29,7 @@ class Skill(Input):
 
 
 class Roles(Input):
-    roles: list[Role] = Field(min_length=1, max_length=6)
+    roles: list[Role] = Field(min_length=1, max_length=8)
 
 
 class Personal(Input):

@@ -63,6 +63,42 @@ class CohertiaAPI(unittest.TestCase):
         self.assertEqual(client.post("/api/users/me/onboarding/career/skip").status_code,200)
         self.assertTrue(client.post("/api/users/me/onboarding/complete").json()["onboarded"])
 
+    def test_role_workspaces_require_independent_approval(self):
+        builder, _, _ = self.register("role-builder")
+        recruiter, recruiter_id, _ = self.register("role-recruiter")
+        organiser, organiser_id, _ = self.register("role-organiser")
+        reviewer, reviewer_id, _ = self.register("role-reviewer")
+        with database.db_session() as conn:
+            conn.execute("UPDATE accounts SET reviewer=1 WHERE user_id=?", (reviewer_id,))
+        affiliation = {"organisation": "Example Association", "name": "Test representative", "designation": "Lead",
+                       "official_email": "contact@example.org", "website": "https://example.org", "evidence": "Public directory listing"}
+        request = {**affiliation, "description": "An organisation running workshops"}
+        challenge = {"title": "Build a test project", "domain": "Education", "problem_statement": "Prototype a learning tool.",
+                     "source": "organisation"}
+        self.assertEqual(builder.get("/api/recruitment/discover").status_code, 403)
+        self.assertEqual(builder.post("/api/hackathons", json=challenge).status_code, 403)
+        self.assertEqual(organiser.post("/api/workspaces/organiser/application", json=request).status_code, 202)
+        self.assertEqual(recruiter.post("/api/workspaces/recruiter/application", json={**affiliation, "affiliation": "Employee"}).status_code, 202)
+        self.assertTrue(organiser.get("/api/auth/me").json()["onboarded"])
+        self.assertFalse(organiser.get("/api/auth/me").json()["builder_ready"])
+        self.assertEqual(organiser.put("/api/workspaces/active", json={"workspace": "organiser"}).status_code, 403)
+        self.assertEqual(organiser.post("/api/hackathons", json=challenge).status_code, 403)
+        self.assertEqual(organiser.get("/api/workspaces/organiser/verification").status_code, 403)
+        self.assertEqual(reviewer.get("/api/workspaces/organiser/verification").json()[0]["user_id"], organiser_id)
+        decision = {"decision": "approved", "notes": "Affiliation confirmed in a test fixture."}
+        self.assertEqual(reviewer.post(f"/api/workspaces/organiser/verification/{organiser_id}", json=decision).status_code, 200)
+        self.assertEqual(reviewer.post(f"/api/recruitment/verification/{recruiter_id}", json={"decision": "approved"}).status_code, 200)
+        self.assertEqual(recruiter.get("/api/auth/me").json()["available_workspaces"], ["recruiter"])
+        self.assertEqual(recruiter.get("/api/recruitment/discover").status_code, 200)
+        self.assertEqual(recruiter.post("/api/hackathons", json=challenge).status_code, 403)
+        self.assertEqual(organiser.get("/api/recruitment/discover").status_code, 403)
+        self.assertEqual(organiser.post("/api/hackathons", json=challenge).status_code, 201)
+        self.assertEqual(organiser.get("/api/workspaces/organiser/overview").json()["events"][0]["title"], challenge["title"])
+        self.assertEqual(organiser.post("/api/workspaces/organiser/application", json={**request, "organisation": "Other organisation"}).status_code, 409)
+        self.onboard(organiser, "Test builder")
+        self.assertEqual(organiser.put("/api/workspaces/active", json={"workspace": "builder"}).status_code, 200)
+        self.assertEqual(organiser.get("/api/auth/me").json()["available_workspaces"], ["builder", "organiser"])
+
     def test_registration_tokens_and_sessions(self):
         self.assertEqual(self.client.get("/api/health").status_code,200)
         self.assertEqual(self.client.get("/api/teams").status_code,401)

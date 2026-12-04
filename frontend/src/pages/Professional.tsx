@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { dates, label, request, split } from '../api';
-import { Account, Dispute, Evidence, Offer, Opportunity } from '../types';
+import { Dispute, Evidence, Offer, Opportunity } from '../types';
 import { ActionLink, Area, Confirm, Empty, Field, Form, Notice, PageTitle, Resource, Select, TextRow, optional, str, useAction, useResource } from '../components/UI';
 import { employment } from './Profile';
 
@@ -64,8 +64,8 @@ function OpportunityList({ recruiter = false }: { recruiter?: boolean }) {
   </>;
 }
 
-export function Opportunities({ account }: { account: Account }) {
-  return <><PageTitle title="Opportunities" description="Explore genuine listings and see where they overlap with your profile."/>{account.recruiter_status==='approved' && <ActionLink to="recruiting" secondary>Recruiting workspace</ActionLink>}<OpportunityList recruiter={account.recruiter_status==='approved'}/></>;
+export function Opportunities({ manage = false }: { manage?: boolean }) {
+  return <><PageTitle title={manage ? 'Manage listings' : 'Job opportunities'} description={manage ? 'Publish and close listings for your organisation.' : 'Explore genuine listings and see where they overlap with your profile.'}/><OpportunityList recruiter={manage}/></>;
 }
 
 export function EvidencePage() {

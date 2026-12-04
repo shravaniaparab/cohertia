@@ -34,7 +34,7 @@ export function Discover({ account }: { account: Account }) {
   const challenges = useResource<Challenge[]>('/hackathons?q='+encodeURIComponent(query)+'&'+(source ? 'source='+source : ''));
   const action = useAction();
   const [waiting,setWaiting] = useState('');
-  const available = sources.filter(([value]) => ['community','external'].includes(value) || account.reviewer || (value==='organisation' && account.recruiter_status==='approved'));
+  const available = sources.filter(([value]) => ['community','external'].includes(value) || account.reviewer || (value==='organisation' && account.organiser_status==='approved'));
   return <>
     <PageTitle title="Discover" description="Find collaborators and explore what you could build together."/>
     <Resource resource={matching}>{data => {

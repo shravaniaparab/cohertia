@@ -51,7 +51,11 @@ A deployment operator grants the reviewer role after the person has registered a
 python -m backend.app.admin reviewer@your-domain.example
 ```
 
-Append `--revoke` to remove reviewer access. Complete staff onboarding to see the Reviews area. Reviewers verify organisation affiliation and evidence manually, record their rationale, and resolve disputes in the Reviews area. A second reviewer is required to resolve a dispute. A self-selected recruiter or organiser role lets someone request verification. Approval grants publishing and recruiting access.
+Append `--revoke` to remove reviewer access. Finish onboarding and select Reviewer from the workspace switcher. Reviewers verify affiliation and evidence manually and resolve disputes. A second reviewer is required to resolve a dispute.
+
+### Account categories and permissions
+
+Builders complete the collaboration profile, choose professional identities, and get dedicated matching, projects, portfolio and job navigation. Recruiters and organisers use separate affiliation forms and see an approval status while their applications are reviewed. Account selection alone grants no professional permissions. Reviewer approval unlocks recruiter discovery and publishing for recruiter accounts, or challenge publishing for organiser accounts. These permissions are checked independently on the API. Existing recruiter approvals and builder profiles are preserved. Use Settings to apply for another role and the workspace switcher after it is approved. Affiliation changes on approved accounts currently require operator review.
 
 ## Build and deploy
 

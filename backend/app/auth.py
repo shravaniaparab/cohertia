@@ -123,6 +123,12 @@ def require_recruiter(account=Depends(require_verified)):
     return account
 
 
+def require_organiser(account=Depends(require_verified)):
+    if account["organiser_status"] != "approved":
+        raise HTTPException(403, "Organiser approval is required.")
+    return account
+
+
 def require_reviewer(account=Depends(require_verified)):
     if not account["reviewer"]:
         raise HTTPException(403, "Reviewer access is required.")
@@ -132,6 +138,7 @@ def require_reviewer(account=Depends(require_verified)):
 Account = Annotated[object, Depends(require_account)]
 Verified = Annotated[object, Depends(require_verified)]
 Recruiter = Annotated[object, Depends(require_recruiter)]
+Organiser = Annotated[object, Depends(require_organiser)]
 Reviewer = Annotated[object, Depends(require_reviewer)]
 
 

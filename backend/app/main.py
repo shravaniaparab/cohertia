@@ -9,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import app_origin, validate_config
 from .database import db_session, init_db
 from .auth import Verified, now
-from .routers import authentication, hackathons, matching, oauth, recruitment, teams, users, verification
+from .routers import authentication, hackathons, matching, oauth, recruitment, teams, users, verification, workspaces
 
 
 @asynccontextmanager
@@ -58,7 +58,7 @@ async def validation_error(request: Request, exc: RequestValidationError):
                                    for error in exc.errors()]},status_code=422)
 
 
-for router in (authentication.router,oauth.router,users.router,matching.router,teams.router,hackathons.router,verification.router,recruitment.router):
+for router in (authentication.router,oauth.router,users.router,matching.router,teams.router,hackathons.router,verification.router,recruitment.router,workspaces.router):
     app.include_router(router)
 
 

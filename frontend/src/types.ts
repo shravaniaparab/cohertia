@@ -1,3 +1,6 @@
+export type Category = 'builder' | 'recruiter' | 'organiser';
+export type WorkspaceMode = Category | 'reviewer';
+
 export interface Account {
   id: string;
   name: string;
@@ -7,6 +10,11 @@ export interface Account {
   onboarding_step: number;
   onboarded: boolean;
   recruiter_status: 'none' | 'pending' | 'approved' | 'declined';
+  organiser_status: Account['recruiter_status'];
+  account_category: Category;
+  active_workspace: WorkspaceMode | null;
+  available_workspaces: WorkspaceMode[];
+  builder_ready: boolean;
   reviewer: boolean;
   has_password: boolean;
   connected_providers: string[];

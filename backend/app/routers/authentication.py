@@ -15,6 +15,7 @@ from ..auth import (
 )
 from ..config import app_origin, secure_cookies
 from ..database import db_session, jloads
+from ..services.workspaces import workspace_state
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 logger = logging.getLogger(__name__)
@@ -216,7 +217,7 @@ def me(account: Account):
         "verified": account["verified_at"] is not None,
         "roles": jloads(details["roles_json"], []),
         "onboarding_step": details["step"],
-        "onboarded": bool(details["completed_at"]),
+        **workspace_state(account, details),
         "recruiter_status": account["recruiter_status"],
         "reviewer": bool(account["reviewer"]),
         "has_password": bool(account["password_hash"]),

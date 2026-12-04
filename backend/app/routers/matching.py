@@ -167,7 +167,9 @@ def search(request: Request, account: Verified, replacement_team_id: str | None 
         if len(communication) == 1:
             rationale.append("Everyone listed the same communication preference.")
         rationale.append(f"Estimated whole-team working-hours overlap is {recommendation['utc_overlap_hours']} hours per day.")
-        conn.execute("INSERT INTO team_proposals VALUES (?,?,?,NULL,?,'pending',?,?)",
+        conn.execute("""INSERT INTO team_proposals
+                        (id, creator_id, existing_team_id, team_id, rationale_json, status, created_at, expires_at)
+                        VALUES (?,?,?,NULL,?,'pending',?,?)""",
                      (proposal_id,user_id,replacement_team_id,jdumps(rationale),now(),timestamp()+7*86400))
         for member in recommendation["members"]:
             candidate = member["user_id"]

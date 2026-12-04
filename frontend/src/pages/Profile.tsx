@@ -13,7 +13,7 @@ const descriptions: Record<Section,string> = {
   collaboration:'These preferences help Cohertia suggest teammates whose schedules and goals fit yours.',
   career:'Share the kinds of roles you’d like to see. This step is optional.',
 };
-const roles = [['student','Student'],['developer','Developer or professional'],['designer','Designer'],['researcher','Researcher'],['recruiter','Recruiter'],['organiser','Organisation or hackathon organiser']] as const;
+const roles = [['student','Student'],['developer','Developer'],['designer','Designer'],['researcher','Researcher'],['working_professional','Working professional'],['other','Other']] as const;
 const tracks = [['backend','Backend'],['frontend','Frontend'],['ai_ml','Data and AI'],['product_design','Product and design'],['devops_security','Infrastructure and security'],['leadership_ops','Leadership and operations']] as const;
 const proficiency = [['learning','Learning'],['practising','Practising'],['experienced','Experienced'],['advanced','Advanced']] as const;
 const priorities = [['primary','Primary'],['secondary','Secondary']] as const;
@@ -222,13 +222,13 @@ export function Settings({ account, reload }: { account: Account; reload: () => 
   return <>
     <PageTitle title="Settings" description="Manage your account, sign-in methods, and recruiter visibility."/>
     <section className="section narrow"><h2>Sign-in and security</h2><p>Verified email · {account.email}</p>
-      <div className="actions"><a href="#forgot" className="button secondary">{account.has_password ? 'Reset password' : 'Set a password'}</a><a href="#integration">Manage GitHub and portfolio links</a></div>
+      <div className="actions"><a href="#forgot" className="button secondary">{account.has_password ? 'Reset password' : 'Set a password'}</a>{account.builder_ready && <a href="#integration">Manage GitHub and portfolio links</a>}</div>
       <Resource resource={resource}>{profile => <div className="actions">
         {profile.integrations.google ? <button className="secondary" disabled={action.pending} onClick={() => action.run(async () => { await request('/users/me/integrations/google','DELETE'); resource.reload(); },'Google disconnected.')}>Disconnect Google</button>
           : providers.data?.google && <a className="button secondary" href="/api/auth/oauth/google/start?connect=true">Connect Google</a>}
       </div>}</Resource><Notice {...action.notice}/>
     </section>
-    <section className="section narrow"><h2>Recruiter visibility</h2><p>Each setting is private by default. A team appears in recruiter discovery after all current members opt in and submit a project.</p>
+    {account.builder_ready && <section className="section narrow"><h2>Recruiter visibility</h2><p>Each setting is private by default. A team appears in recruiter discovery after all current members opt in and submit a project.</p>
       <Resource resource={resource}>{profile => <Form submit={async fields => { await request('/users/me/privacy','PUT', {
         share_candidate:fields.has('candidate'), share_evidence:fields.has('evidence'), share_team:fields.has('team'),
       }); resource.reload(); }} success="Privacy preferences saved.">
@@ -236,14 +236,6 @@ export function Settings({ account, reload }: { account: Account; reload: () => 
         <label className="check"><input type="checkbox" name="evidence" defaultChecked={profile.privacy.share_evidence}/> Share reviewed evidence with verified recruiters when my profile is discoverable</label>
         <label className="check"><input type="checkbox" name="team" defaultChecked={profile.privacy.share_team}/> Share my team and its submissions with verified recruiters when all members agree</label>
       </Form>}</Resource>
-    </section>
-    {(account.roles.includes('recruiter') || account.roles.includes('organiser') || account.recruiter_status !== 'none') && <section className="section narrow">
-      <h2>Organisation verification</h2><p>Status · {account.recruiter_status === 'none' ? 'Request needed' : label(account.recruiter_status)}</p>
-      {account.recruiter_status !== 'approved' && account.recruiter_status !== 'pending' && <Form button="Request verification" success="Your request is awaiting review."
-        submit={async fields => { await request('/recruitment/verification','POST',{organisation:str(fields,'organisation'),website:str(fields,'website'),justification:str(fields,'justification')}); await reload(); }}>
-        <Field name="organisation" label="Organisation name" required max={100}/><Field name="website" label="Organisation website" type="url" required max={500}/>
-        <Area name="justification" label="Describe your role and how a reviewer can confirm your affiliation" required/>
-      </Form>}
     </section>}
     <section className="section"><h2>Delete account</h2><p>This permanently removes your account and profile.</p><button className="danger" onClick={() => setDeleting(true)}>Delete my account</button></section>
     {deleting && <Confirm title="Permanently delete your account" onClose={closeDelete}>
