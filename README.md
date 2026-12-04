@@ -75,6 +75,12 @@ Sessions use HttpOnly, SameSite cookies, require HTTPS outside loopback developm
 
 ## Testing
 
+OAuth users can verify their linked identity from the deletion dialog in Settings. A successful callback reopens the dialog. The user must type `DELETE` and submit a separate request to remove the account. Password users confirm with their current password. Provider configuration uses the existing OAuth clients and callback URLs.
+
+Profile setup suggests the browser's time zone and saves the selected IANA identifier with the personal details step. The searchable list uses the backend time zone database. Install the backend requirements on Windows to include `tzdata`. Education and professional experience are optional.
+
+Run `python -m unittest backend.tests.test_deletion_reauth -v` for isolated handler tests covering identity mismatch, session rotation, final confirmation and migration replay. These tests mock the provider exchange. A live acceptance check needs a disposable account with a connected provider.
+
 ```sh
 python -m unittest discover -s backend/tests -v
 npm --prefix frontend run build

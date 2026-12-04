@@ -74,6 +74,15 @@ function GithubConnection({ profile, onUpdate }: { profile: Profile; onUpdate: (
   </section>;
 }
 
+function TimeZoneField({ value }: { value: string }) {
+  const zones = useResource<{id:string; label:string}[]>('/users/timezones');
+  return <label className="field"><span>Time zone</span>
+    <input name="timezone" list="time-zones" defaultValue={value} required/>
+    <datalist id="time-zones">{zones.data?.map(zone => <option key={zone.id} value={zone.id}>{zone.label}</option>)}</datalist>
+    {zones.error && <small>Suggestions are unavailable. You can enter your time zone manually.</small>}
+  </label>;
+}
+
 function SectionForm({ section, profile, onUpdate, advance }: { section: Section; profile: Profile; onUpdate:(profile:Profile)=>void; advance?: boolean }) {
   const data = profile.details[section] || {};
   const [skills,setSkills] = useState<Skill[]>(data.skills || []);
@@ -106,7 +115,7 @@ function SectionForm({ section, profile, onUpdate, advance }: { section: Section
           <Field name="name" label="Full name" value={data.name} required autoComplete="name" max={100}/>
           <Field name="headline" label="Professional headline" value={data.headline} required max={100}/>
           <Field name="country" label="Country" value={data.country} autoComplete="country-name"/>
-          <Field name="timezone" label="Time zone" value={data.timezone || timeZone} placeholder="Asia/Kolkata" required/>
+          <TimeZoneField value={data.timezone || timeZone}/>
           <Field name="picture" label="Profile picture URL" value={data.picture || ''} type="url" max={500}/>
           <Field name="languages" label="Languages, separated by commas" value={data.languages?.join(', ')}/>
           <Field name="experience_years" label="Years of experience" value={data.experience_years} type="number" min={0} max={80} step="0.5"/>
@@ -204,7 +213,11 @@ export function ProfilePage({ integration = false, onSaved }: { integration?: bo
 export function Settings({ account, reload }: { account: Account; reload: () => Promise<Account|null> }) {
   const resource = useResource<Profile>('/users/me');
   const providers = useResource<Record<string,boolean>>('/auth/providers');
-  const [deleting,setDeleting] = useState(false);
+  const [deleting,setDeleting] = useState(() => /^#settings\?(confirm_delete=1|reauth=mismatch)$/.test(location.hash));
+  function closeDelete() {
+    setDeleting(false);
+    if (location.hash.startsWith('#settings?')) go('settings');
+  }
   const action = useAction();
   return <>
     <PageTitle title="Settings" description="Manage your account, sign-in methods, and recruiter visibility."/>
@@ -233,12 +246,15 @@ export function Settings({ account, reload }: { account: Account; reload: () => 
       </Form>}
     </section>}
     <section className="section"><h2>Delete account</h2><p>This permanently removes your account and profile.</p><button className="danger" onClick={() => setDeleting(true)}>Delete my account</button></section>
-    {deleting && <Confirm title="Permanently delete your account" onClose={() => setDeleting(false)}>
+    {deleting && <Confirm title="Permanently delete your account" onClose={closeDelete}>
       <p>Your sessions, profile, and connections will be removed. Shared project records may be retained for teammates.</p>
-      <Form button="Permanently delete" submit={async fields => { await request('/auth/account','DELETE',{confirmation:str(fields,'confirmation'),password:String(fields.get('password') ?? '')}); await reload(); go(''); }}>
+      {location.hash.endsWith('reauth=mismatch') && <Notice error="Choose the provider account connected to your Cohertia profile."/>}
+      {!account.has_password && account.connected_providers.filter(provider => providers.data?.[provider]).map(provider =>
+        <a className="button secondary" key={provider} href={'/api/auth/oauth/'+provider+'/start?intent=delete'}>Verify with {provider === 'github' ? 'GitHub' : 'Google'}</a>)}
+      {(account.has_password || account.recent_auth) ? <Form button="Permanently delete" submit={async fields => { await request('/auth/account','DELETE',{confirmation:str(fields,'confirmation'),password:String(fields.get('password') ?? '')}); await reload(); go(''); }}>
         <Field name="confirmation" label="Type DELETE to confirm" required/>
         {account.has_password && <Field name="password" label="Current password" type="password" autoComplete="current-password" required max={128}/>}
-      </Form>
+      </Form> : <p>Verify your identity to continue. You will return here for final confirmation.</p>}
     </Confirm>}
   </>;
 }

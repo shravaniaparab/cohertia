@@ -15,6 +15,7 @@ from .database import db_session
 COOKIE = "cohertia_session"
 SESSION_IDLE = 7 * 86400
 SESSION_MAX = 30 * 86400
+RECENT_AUTH_WINDOW = 600
 passwords = PasswordHasher()
 dummy_hash = passwords.hash(secrets.token_urlsafe(40))
 
@@ -33,6 +34,10 @@ def token_hash(value: str) -> str:
 
 def new_id() -> str:
     return uuid4().hex
+
+
+def is_recent_auth(account) -> bool:
+    return timestamp() <= account["hard_expires_at"] - SESSION_MAX + RECENT_AUTH_WINDOW
 
 
 def rate_limit(request: Request, action: str, budget: int, key: str = "", window: int = 900) -> None:

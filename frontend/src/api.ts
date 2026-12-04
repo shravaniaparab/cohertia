@@ -1,5 +1,5 @@
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  constructor(message: string, readonly status: number, readonly fields: {field:string; message:string}[] = []) { super(message); }
 }
 
 export async function request<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
@@ -19,7 +19,7 @@ export async function request<T>(path: string, method = 'GET', data?: unknown): 
     if (response.status === 401 && !['/auth/me','/auth/login'].includes(path)) {
       window.dispatchEvent(new Event('cohertia-session-ended'));
     }
-    throw new ApiError(message, response.status);
+    throw new ApiError(message, response.status, Array.isArray(detail) ? detail : []);
   }
   return result as T;
 }

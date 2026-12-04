@@ -1,6 +1,7 @@
 from datetime import datetime
+from functools import lru_cache
 from typing import Annotated, Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
@@ -92,6 +93,37 @@ OPTIONAL = {"integration","career"}
 SELF_RATINGS = {"learning": 1, "practising": 2, "experienced": 4, "advanced": 5}
 
 
+@lru_cache(maxsize=1)
+def _timezone_catalog(ref: datetime) -> list[dict]:
+    items = []
+    for tz_name in sorted(available_timezones()):
+        if tz_name.startswith(("Etc/", "SystemV/", "posix/", "right/")) and tz_name != "Etc/UTC":
+            continue
+        try:
+            zi = ZoneInfo(tz_name)
+            dt = ref.astimezone(zi)
+            offset = dt.utcoffset()
+            if offset is None:
+                continue
+            mins = int(offset.total_seconds() // 60)
+            sign = "+" if mins >= 0 else "-"
+            abs_m = abs(mins)
+            utc_str = f"UTC{sign}{abs_m // 60:02d}:{abs_m % 60:02d}"
+            abbr = dt.tzname() or ""
+            friendly = tz_name.replace("_", " ").replace("/", " / ")
+            label_text = f"{friendly} ({utc_str}{', ' + abbr if abbr and abbr != utc_str else ''})"
+            items.append({"id": tz_name, "label": label_text, "offset_minutes": mins})
+        except (ZoneInfoNotFoundError, ValueError):
+            continue
+    items.sort(key=lambda x: (x["offset_minutes"], x["id"]))
+    return items
+
+
+@router.get("/timezones")
+def list_timezones():
+    return _timezone_catalog(datetime.now().astimezone().replace(minute=0, second=0, microsecond=0))
+
+
 def profile(conn, user_id: str) -> dict:
     row = conn.execute(
         """SELECT u.name,u.headline,p.* FROM profile_details p JOIN users u ON u.id=p.user_id
@@ -132,7 +164,7 @@ def save_section(conn, user_id: str, section: str, value: Input):
         try:
             offset = datetime.now(ZoneInfo(value.timezone)).utcoffset().total_seconds() / 3600
         except (ValueError, ZoneInfoNotFoundError):
-            raise HTTPException(422, "Choose a valid IANA time zone, such as Europe/London.") from None
+            raise HTTPException(422, [{"field": "timezone", "message": "Choose a time zone from the suggestions."}]) from None
         conn.execute("UPDATE users SET name=?,headline=?,bio=?,country=?,timezone_offset=?,experience_years=?,updated_at=? WHERE id=?",
                      (value.name,value.headline,value.bio,value.country,offset,value.experience_years,now(),user_id))
     elif section == "skills":

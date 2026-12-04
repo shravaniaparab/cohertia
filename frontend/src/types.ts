@@ -9,6 +9,8 @@ export interface Account {
   recruiter_status: 'none' | 'pending' | 'approved' | 'declined';
   reviewer: boolean;
   has_password: boolean;
+  connected_providers: string[];
+  recent_auth: boolean;
   expires_at: number;
   session_max_expires_at: number;
 }

@@ -125,7 +125,7 @@ export function App() {
     </div> : <Onboarding reload={reload}/>}</main>
   </div>;
 
-  const current = route || 'home';
+  const current = route.startsWith('settings?') ? 'settings' : route || 'home';
   const view = current==='discover' ? <Discover account={account}/> : current==='team' ? <MyTeam/> : current==='projects' ? <Projects account={account}/> : current==='messages' ? <Messages/> :
     current==='opportunities' ? <Opportunities account={account}/> : current==='notifications' ? <Notifications/> : current==='profile' || current==='integration' ? <ProfilePage integration={current==='integration'} onSaved={() => void reload().catch(() => {})}/> :
     current==='settings' ? <Settings account={account} reload={reload}/> : current==='evidence' ? <EvidencePage/> : current==='recruiting' && account.recruiter_status==='approved' ? <Recruiting/> :

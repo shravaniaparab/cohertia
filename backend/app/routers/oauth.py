@@ -15,6 +15,7 @@ from ..database import db_session, jdumps
 
 router = APIRouter(prefix="/api/auth", tags=["external accounts"])
 Provider = Literal["google", "github"]
+Intent = Literal["", "delete"]
 ENDPOINTS = {
     "google": ("https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token", "openid email profile"),
     "github": ("https://github.com/login/oauth/authorize", "https://github.com/login/oauth/access_token", "read:user user:email"),
@@ -37,27 +38,41 @@ def providers():
 
 
 @router.get("/oauth/{provider}/start")
-def start(provider: Provider, request: Request, connect: bool = False):
+def start(provider: Provider, request: Request, connect: bool = False, intent: Intent = ""):
     client_id, secret = credentials(provider)
     if not client_id or not secret:
         raise HTTPException(503, f"{provider.title()} authorization is unavailable.")
     rate_limit(request, f"oauth:{provider}", 20)
     account = session_account(request)
-    if connect and (not account or not account["verified_at"]):
+    requires_session = connect or intent == "delete"
+    if requires_session and (not account or not account["verified_at"]):
         raise HTTPException(403, "Sign in with a verified account first.")
-    # An external link must be initiated from our own interface.
-    if connect and request.headers.get("sec-fetch-site") not in {None, "same-origin"}:
-        raise HTTPException(403, "Open the integration from Cohertia.")
+    # External linking or account-deletion reauthentication must be initiated from Cohertia.
+    if requires_session and request.headers.get("sec-fetch-site") not in {None, "same-origin"}:
+        raise HTTPException(403, "Open this action from Cohertia.")
     state = secrets.token_urlsafe(32)
     browser = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     with db_session() as conn:
         conn.execute("DELETE FROM oauth_states WHERE expires_at<=?", (timestamp(),))
-        conn.execute("INSERT INTO oauth_states VALUES (?,?,?,?,?,?)",
-                     (token_hash(state), provider, token_hash(browser), verifier, account["user_id"] if connect else None, timestamp() + 600))
+        conn.execute(
+            "INSERT INTO oauth_states(state_hash,provider,browser_hash,verifier,user_id,expires_at,intent) VALUES (?,?,?,?,?,?,?)",
+            (token_hash(state), provider, token_hash(browser), verifier, account["user_id"] if requires_session else None, timestamp() + 600, intent),
+        )
     auth_url, _, scope = ENDPOINTS[provider]
-    url = f"{auth_url}?{urlencode(dict(client_id=client_id, redirect_uri=redirect_uri(provider), response_type='code', scope=scope, state=state, code_challenge=challenge, code_challenge_method='S256'))}"
+    params = dict(
+        client_id=client_id,
+        redirect_uri=redirect_uri(provider),
+        response_type="code",
+        scope=scope,
+        state=state,
+        code_challenge=challenge,
+        code_challenge_method="S256",
+    )
+    if intent == "delete" and provider == "google":
+        params["prompt"] = "select_account"
+    url = f"{auth_url}?{urlencode(params)}"
     response = RedirectResponse(url, status_code=303)
     response.set_cookie(STATE_COOKIE, browser, max_age=600, httponly=True, secure=secure_cookies(), samesite="lax", path="/api/auth/oauth")
     return response
@@ -121,24 +136,34 @@ def callback(provider: Provider, request: Request, state: str = "", code: str = 
     if saved is None:
         return response
     current = session_account(request)
-    linking_user = saved["user_id"]
-    if linking_user and (not current or current["user_id"] != linking_user or not current["verified_at"]):
+    intent = saved["intent"] if "intent" in saved.keys() else ""
+    scoped_user = saved["user_id"]
+    if scoped_user and (not current or current["user_id"] != scoped_user or not current["verified_at"]):
         return response
     try:
-        subject, email, summary = oauth_identity(provider, code, saved["verifier"], provider == "github")
+        subject, email, summary = oauth_identity(provider, code, saved["verifier"], provider == "github" and intent != "delete")
     except (httpx.HTTPError, KeyError, TypeError, ValueError):
         return response
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         linked = conn.execute("SELECT user_id,summary_json FROM external_accounts WHERE provider=? AND subject=?", (provider, subject)).fetchone()
-        if linking_user and (not conn.execute("SELECT 1 FROM accounts WHERE user_id=?", (linking_user,)).fetchone()
-                             or (linked and linked["user_id"] != linking_user)):
+        if intent == "delete":
+            if not linked or linked["user_id"] != scoped_user:
+                response.headers["location"] = f"{app_origin()}/#settings?reauth=mismatch"
+                return response
+            if raw := request.cookies.get(COOKIE):
+                conn.execute("DELETE FROM auth_sessions WHERE token_hash=?", (token_hash(raw),))
+            create_session(conn, response, scoped_user)
+            response.headers["location"] = f"{app_origin()}/#settings?confirm_delete=1"
+            return response
+        if scoped_user and (not conn.execute("SELECT 1 FROM accounts WHERE user_id=?", (scoped_user,)).fetchone()
+                            or (linked and linked["user_id"] != scoped_user)):
             return response
         if linked:
             user_id = linked["user_id"]
-        elif linking_user:
-            user_id = linking_user
-            if conn.execute("SELECT 1 FROM external_accounts WHERE user_id=? AND provider=?", (user_id,provider)).fetchone():
+        elif scoped_user:
+            user_id = scoped_user
+            if conn.execute("SELECT 1 FROM external_accounts WHERE user_id=? AND provider=?", (user_id, provider)).fetchone():
                 return response
         else:
             if not email:
@@ -155,9 +180,9 @@ def callback(provider: Provider, request: Request, state: str = "", code: str = 
         conn.execute("""INSERT INTO external_accounts VALUES (?,?,?,?,?)
                         ON CONFLICT(provider,subject) DO UPDATE SET summary_json=excluded.summary_json""",
                      (provider, subject, user_id, jdumps(summary), timestamp()))
-        if not linking_user:
+        if not scoped_user:
             if raw := request.cookies.get(COOKIE):
                 conn.execute("DELETE FROM auth_sessions WHERE token_hash=?", (token_hash(raw),))
             create_session(conn, response, user_id)
-    response.headers["location"] = f"{app_origin()}/#{'integration' if linking_user else 'home'}"
+    response.headers["location"] = f"{app_origin()}/#{'integration' if scoped_user else 'home'}"
     return response

@@ -10,8 +10,8 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, StringConstraints
 
 from ..auth import (
-    Account, COOKIE, SESSION_IDLE, SESSION_MAX, check_password, create_account, create_session, passwords, rate_limit,
-    timestamp, token_hash,
+    Account, COOKIE, SESSION_IDLE, check_password, create_account, create_session, is_recent_auth, passwords,
+    rate_limit, timestamp, token_hash,
 )
 from ..config import app_origin, secure_cookies
 from ..database import db_session, jloads
@@ -105,7 +105,6 @@ def consume_link(conn, raw: str, purpose: str):
 def register(payload: Registration, request: Request):
     email = payload.email.casefold()
     rate_limit(request, "register", 8, email)
-    # Send a verification link to existing unverified accounts without changing their credentials.
     encoded = passwords.hash(payload.password)
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -206,12 +205,24 @@ def me(account: Account):
     with db_session() as conn:
         details = conn.execute("SELECT * FROM profile_details WHERE user_id=?", (account["user_id"],)).fetchone()
         user = conn.execute("SELECT name FROM users WHERE id=?", (account["user_id"],)).fetchone()
+        providers = [
+            row["provider"]
+            for row in conn.execute("SELECT provider FROM external_accounts WHERE user_id=? ORDER BY provider", (account["user_id"],))
+        ]
     return {
-        "id": account["user_id"], "name": user["name"], "email": account["email"],
-        "verified": account["verified_at"] is not None, "roles": jloads(details["roles_json"], []),
-        "onboarding_step": details["step"], "onboarded": bool(details["completed_at"]),
-        "recruiter_status": account["recruiter_status"], "reviewer": bool(account["reviewer"]),
-        "has_password": bool(account["password_hash"]), "expires_at": account["expires_at"],
+        "id": account["user_id"],
+        "name": user["name"],
+        "email": account["email"],
+        "verified": account["verified_at"] is not None,
+        "roles": jloads(details["roles_json"], []),
+        "onboarding_step": details["step"],
+        "onboarded": bool(details["completed_at"]),
+        "recruiter_status": account["recruiter_status"],
+        "reviewer": bool(account["reviewer"]),
+        "has_password": bool(account["password_hash"]),
+        "connected_providers": providers,
+        "recent_auth": is_recent_auth(account),
+        "expires_at": account["expires_at"],
         "session_max_expires_at": account["hard_expires_at"],
     }
 
@@ -222,8 +233,8 @@ def delete_account(payload: DeleteInput, account: Account, request: Request, res
     rate_limit(request, "delete", 8, user_id)
     if account["password_hash"] and not check_password(account["password_hash"], payload.password):
         raise HTTPException(403, "Enter your current password to delete the account.")
-    if not account["password_hash"] and timestamp() > account["hard_expires_at"] - SESSION_MAX + 600:
-        raise HTTPException(403, "Sign in again before deleting your account.")
+    if not account["password_hash"] and not is_recent_auth(account):
+        raise HTTPException(403, "Verify your identity with your connected sign-in provider before deleting your account.")
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("""UPDATE team_proposals SET status='cancelled' WHERE status='pending'
