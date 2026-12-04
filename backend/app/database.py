@@ -34,6 +34,7 @@ def db_session(db_path: Path | None = None) -> Generator[sqlite3.Connection, Non
 
 def init_db(db_path: Path | None = None) -> None:
     with db_session(db_path) as conn:
+        conn.execute("PRAGMA journal_mode=WAL").fetchone()
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
