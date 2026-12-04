@@ -125,3 +125,11 @@ Builders can join matching for a particular challenge independently of the gener
 Approved organisers can publish native events, add problem statements and announcements, view registrations and team submissions, assign verified judges, and record participation and achievements. Builders can register individually when the team-size range allows it. A team member can register an active team after linking the event in its project. Judging submissions are visible to the event owner and assigned judges, and judges cannot score their own team. Organisers can publish results in announcements. Automated aggregation and public judge rankings are pending.
 
 The public partnership form sends requests to a private reviewer queue. A reviewer can approve or decline with a recorded rationale. Approval records the partnership decision without assigning any native event a partner badge. Linking approved partnerships to organisations and displaying the badge, organisational co-ownership, and dedicated event analytics remain pending.
+
+## Recruitment pipeline
+
+Verified recruiters can shortlist consenting individuals and teams, move entries through private pipeline stages, and compare shared evidence with skills requested in one of their own open listings. Overlap is shown as matched skills and gaps. The comparison uses shared evidence and listing requirements. Name and demographic attributes are excluded from ranking. Check eligibility, location, availability and employment details separately before making a proposal.
+
+Individuals can accept or decline proposals in Cohertia. If they stop sharing their candidate profile or evidence, pending individual offers are withdrawn and their profile disappears from recruiter shortlists and search. Team proposals support project contracts, group internships and whole-team hiring. An offer requires all current members to agree. Recruiter-published listings use official application links, and proposals use in-app delivery. External job feeds, general-purpose direct messaging and automated recruitment-stage changes remain pending.
+
+See [Architecture](ARCHITECTURE.md) for role boundaries and data flows, and [Development](DEVELOPMENT.md) for migration and verification commands.

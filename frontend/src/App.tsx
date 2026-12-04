@@ -10,10 +10,11 @@ import { EvidencePage, Opportunities, Recruiting, ReviewQueue } from './pages/Pr
 import { ChooseRole, OrganiserOverview, OrganiserReview, PendingWorkspace, RecruiterOverview, RoleAccess, RoleApplication, workspaceLabels } from './pages/RoleWorkspaces';
 import { ChallengeDiscovery, ChallengeReview } from './pages/Challenges';
 import { Judging, ManageEvent, NativeEvent, PartnershipPage, PartnershipReview, PublishNativeEvent } from './pages/Events';
+import { CandidateOffers, RecruitmentPipeline } from './pages/RecruitmentPipeline';
 
 const nav = [
   ['home','Home',House],['challenges','Discover challenges',Compass],['discover','Find teammates',Users],['team','My Team',Users],['projects','Projects',FolderKanban],
-  ['evidence','Skill portfolio',ShieldCheck],['opportunities','Job opportunities',BriefcaseBusiness],['messages','Messages',MessageSquare],['notifications','Notifications',Bell],
+  ['evidence','Skill portfolio',ShieldCheck],['opportunities','Job opportunities',BriefcaseBusiness],['candidate-offers','Recruitment proposals',BriefcaseBusiness],['messages','Messages',MessageSquare],['notifications','Notifications',Bell],
   ['judging','Judging',ShieldCheck],['profile','Profile',UserRound],['settings','Settings',Settings2],
 ] as const;
 
@@ -47,7 +48,7 @@ function Home({ account }: { account: Account }) {
   </>;
 }
 
-function Notifications() {
+function Notifications({ mode }: { mode: Account['active_workspace'] }) {
   const resource = useResource<{id:string;message:string;kind:string;created_at:string;read_at:string|null}[]>('/notifications');
   const action = useAction();
   return <><PageTitle title="Notifications" description="Keep up with invitations, tasks, and account updates."/>
@@ -59,6 +60,7 @@ function Notifications() {
         {['proposal','team','offer'].includes(item.kind) && <a href="#team">My Team</a>}
         {item.kind==='task' && <a href="#projects">Projects</a>}
         {item.kind==='evidence' && <a href="#evidence">Skill evidence</a>}
+        {item.kind==='individual_offer' && <a href={mode === 'recruiter' ? '#pipeline' : '#candidate-offers'}>Recruitment proposals</a>}
       </TextRow>)}
     </> : <Empty title="You’re all caught up">Important updates will appear here.</Empty>}</Resource>
   </>;
@@ -130,24 +132,25 @@ export function App() {
   const commonLinks = [['notifications','Notifications',Bell],['settings','Settings',Settings2]] as const;
   const overview = ['home','Overview',House] as const;
   const links = mode === 'builder' ? nav : mode === 'recruiter' ? [overview,['recruiting','Discover talent and teams',Users] as const,
-    ['opportunities','Manage listings',BriefcaseBusiness] as const,...commonLinks] : mode === 'organiser' ? [overview,
+    ['opportunities','Manage listings',BriefcaseBusiness] as const,['pipeline','Recruitment pipeline',FolderKanban] as const,...commonLinks] : mode === 'organiser' ? [overview,
     ['publish-event','Create event',Building2] as const,...commonLinks] : mode === 'reviewer' ? [overview,
     ['organiser-review','Organiser verification',ShieldCheck] as const,['challenge-review','External challenge review',Compass] as const,
     ['partnership-review','Partnership requests',Building2] as const,...commonLinks] : [overview,...commonLinks];
   const builderViews = {
     challenges:<ChallengeDiscovery key={query} teamId={new URLSearchParams(query).get('team')}/>, discover:<Discover account={account}/>, team:<MyTeam/>, projects:<Projects account={account}/>, messages:<Messages/>,
-    opportunities:<Opportunities/>, evidence:<EvidencePage/>, profile:<ProfilePage onSaved={() => void reload().catch(() => {})}/>,
+    opportunities:<Opportunities/>, 'candidate-offers':<CandidateOffers/>, evidence:<EvidencePage/>, profile:<ProfilePage onSaved={() => void reload().catch(() => {})}/>,
     integration:<ProfilePage integration onSaved={() => void reload().catch(() => {})}/>,
   };
   const settingsView = <><Settings account={account} reload={reload}/><RoleAccess account={account}/></>;
   let view = <PendingWorkspace account={account} reload={reload}/>;
   if (mode === 'builder') view = builderViews[current as keyof typeof builderViews] || <Home account={account}/>;
-  if (mode === 'recruiter') view = current === 'recruiting' ? <Recruiting/> : current === 'opportunities' ? <Opportunities manage/> : <RecruiterOverview/>;
+  if (mode === 'recruiter') view = current === 'recruiting' ? <Recruiting/> : current === 'opportunities' ? <Opportunities manage/> : current === 'pipeline' ? <RecruitmentPipeline/> : <RecruiterOverview/>;
   if (mode === 'organiser') view = current === 'publish-event' ? <PublishNativeEvent/> : current === 'manage-event' && record ? <ManageEvent key={record} id={record}/> : <OrganiserOverview/>;
   if (mode === 'reviewer') view = current === 'organiser-review' ? <OrganiserReview/> : current === 'challenge-review' ? <ChallengeReview/> : current === 'partnership-review' ? <PartnershipReview/> : <ReviewQueue/>;
   if (current === 'event' && record) view = <NativeEvent key={record} id={record}/>;
   if (current === 'judging') view = <Judging id={record}/>;
-  if (current === 'notifications') view = <Notifications/>;
+  if (current === 'candidate-offers') view = <CandidateOffers/>;
+  if (current === 'notifications') view = <Notifications mode={mode}/>;
   if (current === 'settings') view = settingsView;
   if (current === 'setup-builder' && !account.builder_ready) view = <Onboarding reload={async () => {
     await request('/workspaces/active','PUT',{workspace:'builder'}); return reload();

@@ -244,7 +244,11 @@ def delete_account(payload: DeleteInput, account: Account, request: Request, res
                         AND team_id IN (SELECT team_id FROM team_members WHERE user_id=?)""", (user_id,))
         conn.execute("DELETE FROM team_recruitment_offers WHERE id IN (SELECT id FROM organisation_team_offers WHERE publisher_id=?)", (user_id,))
         conn.execute("""UPDATE hackathons SET organizer='Former member'
-                        WHERE id IN (SELECT hackathon_id FROM published_challenges WHERE publisher_id=? AND source IN ('community','external'))""", (user_id,))
+                        WHERE id IN (SELECT p.hackathon_id FROM published_challenges p WHERE p.publisher_id=? AND
+                            (p.source='community' OR (p.source='external' AND NOT EXISTS (SELECT 1 FROM hackathon_metadata m WHERE m.hackathon_id=p.hackathon_id))))""", (user_id,))
+        conn.execute("""UPDATE hackathons SET status='closed' WHERE id IN (SELECT p.hackathon_id FROM published_challenges p
+                        JOIN hackathon_metadata m ON m.hackathon_id=p.hackathon_id WHERE p.publisher_id=? AND p.source='organisation')""", (user_id,))
+        conn.execute("DELETE FROM recruiter_shortlists WHERE target_type='candidate' AND target_id=?", (user_id,))
         conn.execute("DELETE FROM applications WHERE user_id=?", (user_id,))
         conn.execute("DELETE FROM team_messages WHERE sender_id=?", (user_id,))
         conn.execute("DELETE FROM team_docs WHERE author_id=?", (user_id,))

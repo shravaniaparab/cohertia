@@ -256,6 +256,9 @@ def update_privacy(payload: Privacy, account: Verified):
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("UPDATE profile_details SET share_candidate=?,share_evidence=?,share_team=? WHERE user_id=?",
                      (payload.share_candidate,payload.share_evidence,payload.share_team,account["user_id"]))
+        if not payload.share_candidate or not payload.share_evidence:
+            conn.execute("UPDATE individual_offers SET status='withdrawn',responded_at=? WHERE status='pending' AND candidate_id=?",
+                         (now(),account['user_id']))
         if not payload.share_team:
             conn.execute("""UPDATE team_recruitment_offers SET status='cancelled' WHERE status='awaiting_member_consent'
                             AND team_id IN (SELECT team_id FROM team_members WHERE user_id=?)""", (account["user_id"],))

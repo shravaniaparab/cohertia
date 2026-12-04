@@ -406,8 +406,11 @@ class CohertiaAPI(unittest.TestCase):
         self.assertEqual(employer.get("/api/recruitment/discover").json()["teams"],[])
         b.put("/api/users/me/privacy",json=share).raise_for_status()
         self.assertEqual(employer.get("/api/recruitment/discover").json()["teams"][0]["id"],team)
+        self.assertEqual(employer.put(f"/api/recruitment/pipeline/shortlist/team/{team}",json={}).status_code,200)
+        self.assertEqual(employer.get("/api/recruitment/pipeline/shortlist").json()[0]["target_id"],team)
         offer = employer.post("/api/recruitment/offers",json={
             "team_id":team,"title":"Project collaboration","message":"Would the team like to discuss a paid collaboration?",
+            "engagement_type":"group_internship",
         })
         self.assertEqual(offer.status_code,201,offer.text)
         offer_id = offer.json()["id"]
@@ -423,6 +426,7 @@ class CohertiaAPI(unittest.TestCase):
         self.assertEqual(formed["team_id"],team)
         self.assertEqual({item["user_id"] for item in a.get("/api/teams").json()[0]["members"]},{aid,cid})
         self.assertEqual(employer.get("/api/recruitment/discover").json()["teams"],[])
+        self.assertEqual(employer.get("/api/recruitment/pipeline/shortlist").json(),[])
 
     def test_recruiter_approval_listing_and_evidence_consent(self):
         a,aid,_ = self.register("candidate")
@@ -466,6 +470,31 @@ class CohertiaAPI(unittest.TestCase):
         self.assertEqual(second.post(f"/api/verification/disputes/{dispute_id}/resolve",json=resolution).status_code,200)
         self.assertEqual(len(r.get("/api/recruitment/discover").json()["candidates"]),1)
         listing_id = published.json()["id"]
+        pipeline = "/api/recruitment/pipeline"
+        requirements = r.get(f"{pipeline}/recommendations?opportunity_id={listing_id}").json()
+        self.assertEqual(requirements['candidates'][0]['covered_skills'], ['Python'])
+        self.assertEqual(requirements['teams'], [])
+        self.assertEqual(a.get(f"{pipeline}/shortlist").status_code, 403)
+        shortlist = f"{pipeline}/shortlist/candidate/{aid}"
+        self.assertEqual(r.put(shortlist,json={"stage":"interviewing","notes":"Discuss contributing to the project."}).status_code,200)
+        self.assertEqual(r.put(shortlist,json={}).status_code,200)
+        self.assertEqual(r.get(f"{pipeline}/shortlist").json()[0]['stage'], 'interviewing')
+        proposal = {"candidate_id":aid,"opportunity_id":listing_id,"title":"Python position","message":"We would like to discuss the published role."}
+        offered = r.post(f"{pipeline}/individual-offers",json=proposal)
+        self.assertEqual(offered.status_code,201,offered.text)
+        self.assertEqual(r.post(f"{pipeline}/individual-offers",json=proposal).status_code,409)
+        decision = f"{pipeline}/individual-offers/{offered.json()['id']}/decision"
+        self.assertEqual(reviewer.post(decision,json={"decision":"accepted"}).status_code,404)
+        self.assertEqual(a.get(f"{pipeline}/individual-offers").json()[0]['direction'], 'received')
+        self.assertEqual(a.post(decision,json={"decision":"accepted"}).json()['status'], 'accepted')
+        another = r.post(f"{pipeline}/individual-offers",json={**proposal,"title":"Follow-up position"})
+        self.assertEqual(another.status_code,201,another.text)
+        self.assertEqual(a.put("/api/users/me/privacy",json={"share_candidate":False,"share_evidence":True,"share_team":False}).status_code,200)
+        self.assertEqual(r.get(f"{pipeline}/shortlist").json(),[])
+        sent = r.get(f"{pipeline}/individual-offers").json()
+        self.assertIsNone(sent[0]['candidate_name'])
+        self.assertEqual(next(offer for offer in sent if offer['id']==another.json()['id'])['status'],'withdrawn')
+        self.assertEqual(r.post(f"{pipeline}/individual-offers",json=proposal).status_code,404)
         self.assertEqual(a.post(f"/api/recruitment/opportunities/{listing_id}/close").status_code,403)
         self.assertEqual(r.get("/api/recruitment/my-opportunities").json()[0]["id"],listing_id)
         self.assertEqual(r.post(f"/api/recruitment/opportunities/{listing_id}/close").status_code,200)
