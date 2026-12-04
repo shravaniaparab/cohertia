@@ -12,6 +12,7 @@ import { ChallengeDiscovery, ChallengeReview } from './pages/Challenges';
 import { Judging, ManageEvent, NativeEvent, PartnershipPage, PartnershipReview, PublishNativeEvent } from './pages/Events';
 import { CandidateOffers, RecruitmentPipeline } from './pages/RecruitmentPipeline';
 import { VerifyEmail } from './pages/AccountSecurity';
+import { PublicExplore, PublicInformation } from './pages/PublicDiscovery';
 
 const nav = [
   ['home','Home',House],['challenges','Discover challenges',Compass],['discover','Find teammates',Users],['team','My Team',Users],['projects','Projects',FolderKanban],
@@ -106,10 +107,13 @@ export function App() {
 
   const authRoute = ['login','register','verify','resend','forgot','reset','oauth-error','oauth-existing','oauth-email'].includes(route.split('/')[0]);
   if (route === 'partnerships') return <PartnershipPage/>;
+  if (route === 'explore') return <PublicExplore/>;
+  if (route === 'privacy' || route === 'terms' || route === 'contact') return <PublicInformation page={route}/>;
+  if (route === '' && account === undefined) return <Landing/>;
   if (error && account===undefined) return <div className="narrow startup"><Brand/><Notice error={error}/><button className="secondary" onClick={() => void reload().catch(() => {})}>Try again</button></div>;
   if (account===undefined) return <div className="narrow startup"><Brand/><Skeleton/></div>;
   if (authRoute) return <AuthPage key={route} route={route} account={account} reload={reload}/>;
-  if (!account) return route ? <AuthPage route="login" account={null} reload={reload}/> : <Landing/>;
+  if (!account) return route === 'challenges' ? <PublicExplore/> : route ? <AuthPage route="login" account={null} reload={reload}/> : <Landing/>;
 
   async function signOut() {
     await request('/auth/logout','POST');

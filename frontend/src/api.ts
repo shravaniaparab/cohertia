@@ -4,13 +4,24 @@ export class ApiError extends Error {
 
 export async function request<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
   const file = data instanceof Blob;
-  const response = await fetch('/api' + path, {
-    method,
-    credentials: 'same-origin',
-    headers: data === undefined ? undefined : { 'Content-Type': file ? 'application/octet-stream' : 'application/json' },
-    body: data === undefined ? undefined : file ? data : JSON.stringify(data),
-  });
-  const result = await response.json().catch(() => null);
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), file ? 60000 : 25000);
+  let response: Response;
+  let result: any;
+  try {
+    response = await fetch('/api' + path, {
+      method,
+      credentials: 'same-origin',
+      headers: data === undefined ? undefined : { 'Content-Type': file ? 'application/octet-stream' : 'application/json' },
+      body: data === undefined ? undefined : file ? data : JSON.stringify(data),
+      signal: controller.signal,
+    });
+    result = await response.json().catch(() => null);
+    if (controller.signal.aborted) throw new Error('Timed out');
+  } catch {
+    throw new ApiError(controller.signal.aborted ? 'The request took too long. Refresh to check what was saved before trying again.'
+      : 'Couldn’t reach Cohertia. Check your connection and try again.', 0);
+  } finally { clearTimeout(deadline); }
   if (!response.ok) {
     const detail = result?.detail;
     const message = typeof detail === 'string' ? detail : Array.isArray(detail)

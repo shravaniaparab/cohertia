@@ -1,7 +1,8 @@
-import { ArrowDownRight, ArrowRight, BriefcaseBusiness, Github, Layers3, Network, ScanLine } from 'lucide-react';
+import { ArrowDownRight, BriefcaseBusiness, Github, Layers3, Network, ScanLine } from 'lucide-react';
 import { go, request } from '../api';
 import { Account } from '../types';
 import { ActionLink, Brand, Field, Form, Notice, useResource } from '../components/UI';
+import { PublicChallengeList, PublicFooter, PublicHeader } from './PublicDiscovery';
 
 export function Landing() {
   const journey = [
@@ -11,22 +12,37 @@ export function Landing() {
     [BriefcaseBusiness,'Discover opportunities','Explore roles based on your interests and share your work with verified recruiters on your terms.'],
   ] as const;
   return <div className="landing">
-    <header className="public-header"><Brand/><nav aria-label="Public navigation"><a href="#login">Sign in</a><a className="button" href="#register">Get started <ArrowRight size={16}/></a></nav></header>
+    <PublicHeader/>
     <main id="main">
       <section className="hero">
-        <div className="hero-content"><p className="eyebrow">Professional collaboration, built around real work</p>
-          <h1>Good work starts with <em>good people.</em></h1>
-          <p>Find people you want to build with, work on something that matters to you, and carry the evidence of what you did into your next opportunity.</p>
-          <div className="actions"><ActionLink to="register">Create an account</ActionLink><a className="quiet-link" href="#login">Sign in</a></div>
+        <div className="hero-content">
+          <h1>Find your team. <em>Build something real.</em></h1>
+          <p>Cohertia connects people around real projects. Find teammates whose skills complement yours, turn your contributions into professional evidence, and discover opportunities that fit your work.</p>
+          <div className="actions"><ActionLink to="explore">Explore challenges</ActionLink><ActionLink to="register" secondary>Create an account</ActionLink></div>
         </div>
         <div className="hero-art" aria-hidden="true"><div className="art-grid"/><div className="art-orbit large"/><div className="art-orbit small"/><div className="art-node a"/><div className="art-node b"/><div className="art-node c"/><div className="art-node d"/><div className="art-center"><span/><span/><span/></div><ArrowDownRight size={30} className="art-arrow"/></div>
       </section>
       <section className="journey" aria-labelledby="journey-title">
-        <h2 id="journey-title">From first hello to next opportunity</h2>
+        <h2 id="journey-title">How Cohertia works</h2>
         <div className="journey-grid">{journey.map(([Icon,title,text]) => <article key={title}><Icon size={22} aria-hidden="true"/><h3>{title}</h3><p>{text}</p></article>)}</div>
       </section>
+      <section className="public-section">
+        <div className="section-heading"><h2>Reviewed hackathon challenges</h2><ActionLink to="explore" secondary>Browse all challenges</ActionLink></div>
+        <PublicChallengeList preview/>
+      </section>
+      <section className="public-section"><h2>Ways to use Cohertia</h2><div className="public-challenge-grid">
+        <article><h3>Builders</h3><p>Discover challenges, meet teammates with complementary skills, and record the work you contribute to a shared project.</p><a href="#register">Start a builder profile</a></article>
+        <article><h3>Recruiters</h3><p>After affiliation review, publish opportunities and find people and teams who choose to share evidence of their work.</p><a href="#register">Set up a recruiter account</a></article>
+        <article><h3>Organisers</h3><p>Apply to host an event, manage registrations and submissions, or ask Cohertia about a partnership.</p><a href="#partnerships">Explore partnerships</a></article>
+      </div></section>
+      <section className="public-section"><h2>Frequently asked questions</h2>
+        <details><summary>How does team matching work?</summary><p>Cohertia compares skills, preferred team size, interests, commitment and working hours. You choose whether to accept a proposal before a team forms.</p></details>
+        <details><summary>Where do I register for an external hackathon?</summary><p>Use the official registration link from the listing. Team matching and project activity in Cohertia are separate from external registration.</p></details>
+        <details><summary>What can recruiters see?</summary><p>Your profile and eligible evidence appear only after you choose to share them. Every current team member must consent before a submitted project can appear in team discovery.</p></details>
+        <details><summary>How do organisations publish an event?</summary><p>Create an organiser account and provide evidence of your affiliation. An approved organiser can publish native events. External organisations can also submit a partnership request.</p></details>
+      </section>
     </main>
-    <footer className="public-footer"><Brand/><a href="#partnerships">Partner with Cohertia</a><a href="#register">Join Cohertia <ArrowRight size={15}/></a></footer>
+    <PublicFooter/>
   </div>;
 }
 

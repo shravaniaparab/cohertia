@@ -94,6 +94,19 @@ img { max-width: 100%; }
 .journey-grid p { color: var(--muted); font-size: .93rem; }
 .public-footer { border-top: 1px solid var(--line); border-bottom: 0; }
 .public-footer > a { display: inline-flex; align-items: center; gap: .55rem; }
+.public-header,.public-footer { flex-wrap: wrap; }
+.public-header nav,.public-footer nav { flex-wrap: wrap; }
+.public-footer nav { display: flex; gap: .75rem 1.4rem; }
+.public-footer nav a { text-decoration: none; font-weight: 650; }
+.public-page,.public-section { width: min(100% - 2.5rem, 72rem); margin-inline: auto; }
+.public-page { padding-block: clamp(2rem, 5vw, 4.5rem); min-height: 65vh; }
+.public-page.narrow { width: min(100% - 2.5rem, 42rem); }
+.public-section { padding-block: clamp(1.75rem, 4vw, 3.5rem); border-top: 1px solid var(--line); }
+.public-section h2 { margin-bottom: 1.15rem; }
+.public-section details { padding: .85rem 0; border-bottom: 1px solid var(--line); }
+.public-challenge-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap: 1rem; }
+.public-challenge-grid article { overflow-wrap: anywhere; }
+.public-challenge-grid .listing { margin: 0; }
 .public-auth, .onboarding-shell { min-height: 100vh; }
 .auth-panel { width: min(100% - 2.4rem, 460px); margin: clamp(2.75rem, 8vw, 6.75rem) auto; }
 .auth-panel h1 { margin-bottom: .85rem; }
