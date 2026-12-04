@@ -11,6 +11,7 @@ import { ChooseRole, OrganiserOverview, OrganiserReview, PendingWorkspace, Recru
 import { ChallengeDiscovery, ChallengeReview } from './pages/Challenges';
 import { Judging, ManageEvent, NativeEvent, PartnershipPage, PartnershipReview, PublishNativeEvent } from './pages/Events';
 import { CandidateOffers, RecruitmentPipeline } from './pages/RecruitmentPipeline';
+import { VerifyEmail } from './pages/AccountSecurity';
 
 const nav = [
   ['home','Home',House],['challenges','Discover challenges',Compass],['discover','Find teammates',Users],['team','My Team',Users],['projects','Projects',FolderKanban],
@@ -118,11 +119,8 @@ export function App() {
 
   if (!account.verified || !account.onboarded) return <div className="onboarding-shell">
     <header className="public-header"><Brand href="#home"/><button className="text-button" onClick={() => action.run(signOut)}>Sign out</button></header>
-    <main className="onboarding-main" id="main"><Notice {...action.notice}/>{!account.verified ? <div className="narrow stack">
-      <PageTitle title="Confirm your email" description={`Open the verification link sent to ${account.email}. You can confirm it here after opening the email.`}/>
-      <button className="button" disabled={action.pending} onClick={() => action.run(async () => { await request('/auth/resend','POST',{email:account.email}); },'If verification is pending, a new link has been sent.')}>Send another link</button>
-      <button className="secondary" onClick={() => action.run(reload,'Account status refreshed.')}>Check verification status</button>
-    </div> : <ChooseRole account={account} reload={reload}/>}</main>
+    <main className="onboarding-main" id="main"><Notice {...action.notice}/>{!account.verified
+      ? <VerifyEmail account={account} reload={reload}/> : <ChooseRole account={account} reload={reload}/>}</main>
   </div>;
 
   const [path, query = ''] = route.split('?');

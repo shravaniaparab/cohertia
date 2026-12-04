@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
 
 from ..auth import Verified, now
 from ..database import db_session, jdumps, jloads
+from ..services.mail import enqueue
 
 router = APIRouter(prefix="/api/users", tags=["profiles"])
 Role = Literal["student","developer","designer","researcher","working_professional","other","recruiter","organiser"]
@@ -273,5 +274,8 @@ def disconnect(provider: Literal["github","google"], account: Verified):
             other = conn.execute("SELECT 1 FROM external_accounts WHERE user_id=? AND provider<>?", (account["user_id"],provider)).fetchone()
             if not other:
                 raise HTTPException(409, "Set a password or connect another sign-in provider first.")
-        conn.execute("DELETE FROM external_accounts WHERE user_id=? AND provider=?", (account["user_id"],provider))
+        removed = conn.execute("DELETE FROM external_accounts WHERE user_id=? AND provider=?", (account["user_id"],provider))
+        if removed.rowcount:
+            enqueue(conn, "provider_disconnected", f"{provider.title()} was disconnected from your Cohertia account.", "settings",
+                    user_id=account["user_id"])
         return profile(conn, account["user_id"])

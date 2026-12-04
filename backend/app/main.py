@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import Event, Thread
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -10,13 +11,24 @@ from .config import app_origin, validate_config
 from .database import db_session, init_db
 from .auth import Verified, now
 from .routers import authentication, challenges, events, hackathons, matching, oauth, recruitment, recruitment_pipeline, teams, users, verification, workspaces
+from .services.mail import mail_settings, run_outbox
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     validate_config()
     init_db()
-    yield
+    stop = Event()
+    worker = None
+    if mail_settings():
+        worker = Thread(target=run_outbox, args=(stop,), name="cohertia-mail", daemon=True)
+        worker.start()
+    try:
+        yield
+    finally:
+        if worker:
+            stop.set()
+            worker.join(timeout=6)
 
 
 app = FastAPI(

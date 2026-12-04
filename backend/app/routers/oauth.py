@@ -12,6 +12,7 @@ import httpx
 from ..auth import COOKIE, create_account, create_session, rate_limit, session_account, timestamp, token_hash
 from ..config import app_origin, secure_cookies
 from ..database import db_session, jdumps
+from ..services.mail import enqueue
 
 router = APIRouter(prefix="/api/auth", tags=["external accounts"])
 Provider = Literal["google", "github"]
@@ -146,6 +147,7 @@ def callback(provider: Provider, request: Request, state: str = "", code: str = 
         return response
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        created = False
         linked = conn.execute("SELECT user_id,summary_json FROM external_accounts WHERE provider=? AND subject=?", (provider, subject)).fetchone()
         if intent == "delete":
             if not linked or linked["user_id"] != scoped_user:
@@ -174,6 +176,7 @@ def callback(provider: Provider, request: Request, state: str = "", code: str = 
                 response.headers["location"] = f"{app_origin()}/#oauth-existing"
                 return response
             user_id = create_account(conn, email, None, verified=True)
+            created = True
         if summary.get("sync_error") and linked:
             from ..database import jloads
             summary = {**jloads(linked["summary_json"]), **summary}
@@ -184,5 +187,11 @@ def callback(provider: Provider, request: Request, state: str = "", code: str = 
             if raw := request.cookies.get(COOKIE):
                 conn.execute("DELETE FROM auth_sessions WHERE token_hash=?", (token_hash(raw),))
             create_session(conn, response, user_id)
+            if created:
+                enqueue(conn, "welcome", "Welcome to Cohertia. You can finish setting up your workspace now.", "home", user_id=user_id)
+            else:
+                enqueue(conn, "sign_in", f"A {provider.title()} sign-in to your Cohertia account succeeded.", "settings", user_id=user_id)
+        elif not linked:
+            enqueue(conn, "provider_connected", f"{provider.title()} was connected to your Cohertia account.", "settings", user_id=user_id)
     response.headers["location"] = f"{app_origin()}/#{'integration' if scoped_user else 'home'}"
     return response

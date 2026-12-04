@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, EmailStr, Field, HttpUrl, field_validator, m
 from ..auth import Organiser, Reviewer, Verified, new_id, now, rate_limit, require_member, session_account
 from ..database import db_session, jdumps, jloads
 from ..services.challenges import iso_utc
+from ..services.mail import enqueue
 from .challenges import EventFormat, OfficialListing
 from .users import Input, ShortText, Text, Track
 
@@ -137,6 +138,8 @@ def apply_partnership(value: Partnership, request: Request):
         conn.execute('''INSERT INTO partnership_requests(id,user_id,organisation_name,website,contact_name,contact_email,event_scale,goals,created_at)
                         VALUES (?,?,?,?,?,?,?,?,?)''', (identifier,account['user_id'] if account else None,value.organisation_name,
                          str(value.website),value.contact_name,value.contact_email,value.event_scale,value.goals,now()))
+        enqueue(conn, "partnership_received", "Cohertia received a partnership request using this address. If you did not submit it, ignore this message.",
+                "partnerships", recipient=value.contact_email)
     return {'id': identifier, 'status': 'pending'}
 
 

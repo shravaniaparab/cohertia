@@ -62,7 +62,7 @@ export function AuthPage({ route, account, reload }: { route: string; account: A
       </div>}
       {showCredentials && !verifying && providers.data && !providers.data.google && !providers.data.github && <p className="muted">Google and GitHub sign-in are unavailable on this instance.</p>}
       <Form key={route + Boolean(account)} button={needsLogin ? 'Sign in to verify' : verifying ? 'Confirm email' : register ? 'Send verification email' : forgot ? 'Send reset link' : resend ? 'Send new link' : resetting ? 'Update password' : 'Sign in'}
-        success={register ? 'Check your inbox for the verification link. Then sign in to complete verification.' : forgot ? 'If this address belongs to an account, you’ll receive a reset link.' : resend ? 'If verification is pending, check your inbox for a new link.' : resetting ? 'Password updated. You can sign in now.' : undefined}
+        success={register ? 'If verification is needed, check your inbox for the link and sign in to confirm it.' : forgot ? 'If this address belongs to a verified account, check your inbox for a reset link.' : resend ? 'If verification is pending, check your inbox for a new link.' : resetting ? 'Password updated. You can sign in now.' : undefined}
         submit={async fields => {
           const password = String(fields.get('password') ?? '');
           const email = String(fields.get('email') ?? '');
@@ -91,6 +91,7 @@ export function AuthPage({ route, account, reload }: { route: string; account: A
       <div className="auth-links">{register ? <a href="#login">Already have an account? Sign in</a> : <a href="#register">Create an account</a>}
         {forgot || resetting || resend ? <a href="#login">Return to sign in</a> : <a href="#forgot">Forgot your password?</a>}
         {!register && !forgot && !resend && !resetting && <a href="#resend">Request another verification link</a>}
+        {resetting && <a href="#forgot">Request a new reset link</a>}
         {verifying && account && <button className="text-button" onClick={async () => { await request('/auth/logout','POST'); await reload(); }}>Use a different account</button>}
       </div>
     </main>

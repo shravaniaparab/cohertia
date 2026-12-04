@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Github } from 'lucide-react';
 import { dates, go, label, request, split } from '../api';
 import { Account, Profile, Skill } from '../types';
+import { EmailPreferences, SessionSettings } from './AccountSecurity';
 import { ActionLink, Area, Confirm, Empty, Field, Form, Notice, PageTitle, Resource, Select, TextRow, optional, str, useAction, useResource } from '../components/UI';
 
 const sectionNames = ['roles','personal','skills','integration','collaboration','career'] as const;
@@ -226,8 +227,11 @@ export function Settings({ account, reload }: { account: Account; reload: () => 
       <Resource resource={resource}>{profile => <div className="actions">
         {profile.integrations.google ? <button className="secondary" disabled={action.pending} onClick={() => action.run(async () => { await request('/users/me/integrations/google','DELETE'); resource.reload(); },'Google disconnected.')}>Disconnect Google</button>
           : providers.data?.google && <a className="button secondary" href="/api/auth/oauth/google/start?connect=true">Connect Google</a>}
+        {profile.integrations.github ? <button className="secondary" disabled={action.pending} onClick={() => action.run(async () => { await request('/users/me/integrations/github','DELETE'); resource.reload(); },'GitHub disconnected.')}>Disconnect GitHub</button>
+          : providers.data?.github && <a className="button secondary" href="/api/auth/oauth/github/start?connect=true">Connect GitHub</a>}
       </div>}</Resource><Notice {...action.notice}/>
     </section>
+    <SessionSettings/><EmailPreferences/>
     {account.builder_ready && <section className="section narrow"><h2>Recruiter visibility</h2><p>Each setting is private by default. A team appears in recruiter discovery after all current members opt in and submit a project.</p>
       <Resource resource={resource}>{profile => <Form submit={async fields => { await request('/users/me/privacy','PUT', {
         share_candidate:fields.has('candidate'), share_evidence:fields.has('evidence'), share_team:fields.has('team'),
