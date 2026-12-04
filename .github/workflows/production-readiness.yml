@@ -1,0 +1,67 @@
+name: Production readiness
+
+on:
+  pull_request:
+    branches: [cohertia-production]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: readiness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-and-frontend:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - run: python -m pip install -r backend/requirements.txt
+      - run: npm --prefix frontend ci
+      - run: npm --prefix frontend run build
+      - run: python -m unittest discover -s backend/tests -v
+
+  production-container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: docker build -t cohertia-ci .
+      - name: Check volume, health, and public routes across a container restart
+        shell: bash
+        run: |
+          docker volume create cohertia-ci
+          docker run -d --name cohertia-ci -p 127.0.0.1:10000:10000 \
+            -v cohertia-ci:/var/data \
+            -e COHERTIA_ORIGIN=https://cohertia.example.org \
+            -e COHERTIA_DATA_MOUNT=/var/data \
+            -e COHERTIA_DB=/var/data/cohertia/cohertia.db \
+            cohertia-ci
+          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 2 \
+            --header 'Host: cohertia.example.org' http://127.0.0.1:10000/api/health
+          curl --fail --silent --show-error --header 'Host: cohertia.example.org' http://127.0.0.1:10000/ > /dev/null
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --header 'Host: cohertia.example.org' http://127.0.0.1:10000/docs)
+          test "$status" = 404
+          docker exec --user 10001:10001 cohertia-ci python -m backend.app.backup create /var/data/cohertia/check.db
+          docker restart cohertia-ci
+          curl --fail --silent --show-error --retry 15 --retry-connrefused --retry-delay 2 \
+            --header 'Host: cohertia.example.org' http://127.0.0.1:10000/api/health
+          docker exec --user 10001:10001 cohertia-ci python -m backend.app.backup check /var/data/cohertia/check.db
+      - if: failure()
+        run: docker logs cohertia-ci
