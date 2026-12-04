@@ -8,9 +8,10 @@ import { Onboarding, ProfilePage, Settings } from './pages/Profile';
 import { Discover, Messages, MyTeam, Projects } from './pages/Collaboration';
 import { EvidencePage, Opportunities, Recruiting, ReviewQueue } from './pages/Professional';
 import { ChooseRole, OrganiserOverview, OrganiserReview, PendingWorkspace, PublishEvent, RecruiterOverview, RoleAccess, RoleApplication, workspaceLabels } from './pages/RoleWorkspaces';
+import { ChallengeDiscovery, ChallengeReview } from './pages/Challenges';
 
 const nav = [
-  ['home','Home',House],['discover','Find teammates',Compass],['team','My Team',Users],['projects','Projects',FolderKanban],
+  ['home','Home',House],['challenges','Discover challenges',Compass],['discover','Find teammates',Users],['team','My Team',Users],['projects','Projects',FolderKanban],
   ['evidence','Skill portfolio',ShieldCheck],['opportunities','Job opportunities',BriefcaseBusiness],['messages','Messages',MessageSquare],['notifications','Notifications',Bell],
   ['profile','Profile',UserRound],['settings','Settings',Settings2],
 ] as const;
@@ -21,7 +22,7 @@ function Home({ account }: { account: Account }) {
   const opportunities = useResource<Opportunity[]>('/recruitment/opportunities');
   const name = account.name.split(/\s+/)[0];
   return <>
-    <PageTitle title={name ? 'Welcome, '+name : 'Welcome to Cohertia'} description="Here’s what’s happening with your team, projects, and opportunities."/>
+    <PageTitle title={name ? 'Welcome, '+name : 'Welcome to Cohertia'} description="Here’s what’s happening with your team, projects, and opportunities."><ActionLink to="challenges" secondary>Discover challenges</ActionLink></PageTitle>
     <Resource resource={matching}>{state => {
       const pending = state.proposals.find(item => item.status==='pending');
       return state.team_id ? <>
@@ -127,9 +128,9 @@ export function App() {
   const links = mode === 'builder' ? nav : mode === 'recruiter' ? [overview,['recruiting','Discover talent and teams',Users] as const,
     ['opportunities','Manage listings',BriefcaseBusiness] as const,...commonLinks] : mode === 'organiser' ? [overview,
     ['publish-event','Publish a challenge',Building2] as const,...commonLinks] : mode === 'reviewer' ? [overview,
-    ['organiser-review','Organiser verification',ShieldCheck] as const,...commonLinks] : [overview,...commonLinks];
+    ['organiser-review','Organiser verification',ShieldCheck] as const,['challenge-review','External challenge review',Compass] as const,...commonLinks] : [overview,...commonLinks];
   const builderViews = {
-    discover:<Discover account={account}/>, team:<MyTeam/>, projects:<Projects account={account}/>, messages:<Messages/>,
+    challenges:<ChallengeDiscovery/>, discover:<Discover account={account}/>, team:<MyTeam/>, projects:<Projects account={account}/>, messages:<Messages/>,
     opportunities:<Opportunities/>, evidence:<EvidencePage/>, profile:<ProfilePage onSaved={() => void reload().catch(() => {})}/>,
     integration:<ProfilePage integration onSaved={() => void reload().catch(() => {})}/>,
   };
@@ -138,7 +139,7 @@ export function App() {
   if (mode === 'builder') view = builderViews[current as keyof typeof builderViews] || <Home account={account}/>;
   if (mode === 'recruiter') view = current === 'recruiting' ? <Recruiting/> : current === 'opportunities' ? <Opportunities manage/> : <RecruiterOverview/>;
   if (mode === 'organiser') view = current === 'publish-event' ? <PublishEvent/> : <OrganiserOverview/>;
-  if (mode === 'reviewer') view = current === 'organiser-review' ? <OrganiserReview/> : <ReviewQueue/>;
+  if (mode === 'reviewer') view = current === 'organiser-review' ? <OrganiserReview/> : current === 'challenge-review' ? <ChallengeReview/> : <ReviewQueue/>;
   if (current === 'notifications') view = <Notifications/>;
   if (current === 'settings') view = settingsView;
   if (current === 'setup-builder' && !account.builder_ready) view = <Onboarding reload={async () => {

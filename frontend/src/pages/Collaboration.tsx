@@ -34,7 +34,7 @@ export function Discover({ account }: { account: Account }) {
   const challenges = useResource<Challenge[]>('/hackathons?q='+encodeURIComponent(query)+'&'+(source ? 'source='+source : ''));
   const action = useAction();
   const [waiting,setWaiting] = useState('');
-  const available = sources.filter(([value]) => ['community','external'].includes(value) || account.reviewer || (value==='organisation' && account.organiser_status==='approved'));
+  const available = sources.filter(([value]) => value === 'community' || (value !== 'external' && (account.reviewer || (value==='organisation' && account.organiser_status==='approved'))));
   return <>
     <PageTitle title="Discover" description="Find collaborators and explore what you could build together."/>
     <Resource resource={matching}>{data => {
@@ -77,7 +77,7 @@ export function Discover({ account }: { account: Account }) {
         {item.deadline && <p className="muted">Deadline {dates(item.deadline)}</p>}
         {item.desired_skills.length > 0 && <p className="muted">Relevant skills · {item.desired_skills.join(', ')}</p>}
         <div className="actions">{item.external_url && <a href={item.external_url} target="_blank" rel="noreferrer">View source</a>}</div>
-      </article>) : <Empty title={query || source ? 'No challenges match your filters' : 'No published challenges yet'}>Share an idea or add a link to an external hackathon.</Empty>}</Resource>
+      </article>) : <Empty title={query || source ? 'No challenges match your filters' : 'No published challenges yet'}>Share a community idea or browse <a href="#challenges">reviewed external challenges</a>.</Empty>}</Resource>
     </section>
   </>;
 }

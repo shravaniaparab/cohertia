@@ -100,3 +100,18 @@ The API suite starts temporary databases and checks registration, verification, 
 - Messages are authenticated team conversations. They refresh on demand. Separate direct messaging and real-time delivery are outside this release.
 - Profile pictures use user-provided image URLs. Project evidence files are limited to 5 MiB each and 50 MiB per team.
 - SQLite is suitable for a single deployment on a persistent volume. A horizontally scaled deployment needs a shared database, asset storage, and operational capacity testing. Configure production email and OAuth credentials and validate each provider callback before launch.
+
+## External challenge discovery
+
+Builders can suggest a public official HTTPS link in Discover challenges. A different reviewer checks the source, organiser, availability and publication permission before listing it. Approval records the reviewer’s timestamp. Published entries distinguish the listing platform from the organiser and link to the original and any supplied official registration page. Dates and other facts can be left unspecified. External registration and submissions go through the original organiser. Closed events remain discoverable under Archived. Saved lists are private. Recommendations show matches against self-reported skills, interests and learning goals, with suggested skills labelled separately from the source’s requirements.
+
+The test suite exercises submission and review with a real [archived NASA Space Apps challenge](https://www.spaceappschallenge.org/2025/challenges/a-world-away-hunting-for-exoplanets-with-ai/), using an isolated database. Live databases receive no seed listings. Use the source’s public page to confirm the current status and only reproduce text you are permitted to share.
+
+| Source | Available path |
+| --- | --- |
+| NASA Space Apps and Smart India Hackathon | Reviewed links to official archives or event pages. [NASA archive](https://www.spaceappschallenge.org/2025/challenges/) · [SIH official finale](https://finale.sih.gov.in/event/NC025) |
+| Devpost | Reviewed official links. Automated collection is disabled. [Devpost terms](https://info.devpost.com/legal/terms-of-service-1) |
+| Kaggle | Reviewed official links. The official competition tooling is available, but feed credentials, permission to republish, and live ingestion are unverified. [Kaggle competition documentation](https://www.kaggle.com/docs/competitions) |
+| MLH, Unstop, HackerEarth and independent organisers | Reviewed official links when the source can be confirmed. No approved and tested feed is configured. |
+
+Scheduled synchronisation, automatic withdrawal detection, and live adapters need a permitted source and integration tests. Older imported links without a review record carry a warning. Recommendations currently use individual profiles. Team recommendations and challenge-first matching are separate work.

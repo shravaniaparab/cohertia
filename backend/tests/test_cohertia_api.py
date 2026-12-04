@@ -99,6 +99,38 @@ class CohertiaAPI(unittest.TestCase):
         self.assertEqual(organiser.put("/api/workspaces/active", json={"workspace": "builder"}).status_code, 200)
         self.assertEqual(organiser.get("/api/auth/me").json()["available_workspaces"], ["builder", "organiser"])
 
+    def test_reviewed_external_challenge_lifecycle(self):
+        builder, _, _ = self.register("challenge-builder")
+        reviewer, reviewer_id, _ = self.register("challenge-reviewer")
+        with database.db_session() as conn:
+            conn.execute("UPDATE accounts SET reviewer=1 WHERE user_id=?", (reviewer_id,))
+        link = "https://www.spaceappschallenge.org/2025/challenges/a-world-away-hunting-for-exoplanets-with-ai"
+        listing = {"title": "A World Away: Hunting for Exoplanets with AI", "source_platform": "NASA Space Apps Challenge",
+                   "organiser": "NASA", "official_url": link + "/", "domain": "Space technology", "archived": True}
+        submission = builder.post("/api/challenges/submissions", json=listing)
+        self.assertEqual(submission.status_code, 202, submission.text)
+        self.assertEqual(builder.get("/api/challenges").json(), [])
+        self.assertEqual(builder.get("/api/challenges/submissions/review").status_code, 403)
+        self.assertEqual(builder.post("/api/challenges/submissions", json={**listing, "official_url": link + "?utm_source=test"}).status_code, 409)
+        self.assertEqual(reviewer.get("/api/challenges/submissions/review").json()[0]["listing"]["organiser"], "NASA")
+        approval = reviewer.post(f"/api/challenges/submissions/{submission.json()['id']}/review",
+                                 json={"decision": "approved", "notes": "Checked the official challenge archive."})
+        self.assertEqual(approval.status_code, 200, approval.text)
+        item = builder.get("/api/challenges?status=archived&source=NASA").json()[0]
+        self.assertEqual(item["official_url"], link)
+        self.assertEqual(item["source_platform"], "NASA Space Apps Challenge")
+        self.assertEqual(item["organiser"], "NASA")
+        self.assertIsNone(item["registration_url"])
+        self.assertIsNone(item["format"])
+        self.assertTrue(item["last_verified_at"])
+        self.assertEqual(builder.get("/api/challenges?status=active").json(), [])
+        saved = f"/api/challenges/{item['id']}/saved"
+        self.assertTrue(builder.put(saved).json()["saved"])
+        self.assertTrue(builder.get("/api/challenges?saved=true").json()[0]["saved"])
+        self.assertEqual(reviewer.get("/api/challenges?saved=true").json(), [])
+        self.assertFalse(builder.delete(saved).json()["saved"])
+        self.assertEqual(builder.get("/api/challenges?saved=true").json(), [])
+
     def test_registration_tokens_and_sessions(self):
         self.assertEqual(self.client.get("/api/health").status_code,200)
         self.assertEqual(self.client.get("/api/teams").status_code,401)

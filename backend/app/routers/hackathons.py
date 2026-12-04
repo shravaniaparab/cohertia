@@ -48,8 +48,8 @@ def create(payload: Challenge, account: Verified):
         raise HTTPException(403,"Only platform reviewers can publish with this source.")
     if payload.source == "organisation" and account["organiser_status"] != "approved":
         raise HTTPException(403,"Organiser approval is required.")
-    if payload.source == "external" and not payload.external_url:
-        raise HTTPException(422,"Provide the external event link.")
+    if payload.source == "external":
+        raise HTTPException(422,"Submit the official link for source review from Discover challenges.")
     identifier = new_id()
     with db_session() as conn:
         publisher = conn.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()[0]

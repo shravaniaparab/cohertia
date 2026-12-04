@@ -112,6 +112,10 @@ img { max-width: 100%; }
 .app-header { border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; padding: .7rem clamp(1rem, 4vw, 3rem); position: sticky; top: 0; z-index: 4; background: #fbfaf6; min-height: 65px; }
 .account-area { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .9rem; }
 .account-area span { max-width: 35vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.challenge-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3rem .8rem; }
+.challenge-detail { display: contents; }
+.challenge-details dt { font-weight: 600; }
+.challenge-details dd { margin: 0; overflow-wrap: anywhere; }
 .app-grid { display: grid; grid-template-columns: 218px minmax(0,1fr); align-items: start; }
 .app-nav { position: sticky; top: 65px; align-self: start; display: flex; flex-direction: column; gap: .26rem; padding: 1.7rem 1rem; border-right: 1px solid var(--line); min-height: calc(100vh - 65px); }
 .app-nav a { display: flex; align-items: center; gap: .75rem; padding: .62rem .75rem; min-height: 42px; font-size: .93rem; font-weight: 550; text-decoration: none; color: var(--muted); border-radius: 6px; white-space: nowrap; }
