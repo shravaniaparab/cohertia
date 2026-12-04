@@ -6,9 +6,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
 
-from ..auth import Verified, now
+from ..auth import Verified, is_recent_auth, now, security_notice
 from ..database import db_session, jdumps, jloads
-from ..services.mail import enqueue
 
 router = APIRouter(prefix="/api/users", tags=["profiles"])
 Role = Literal["student","developer","designer","researcher","working_professional","other","recruiter","organiser"]
@@ -268,6 +267,8 @@ def update_privacy(payload: Privacy, account: Verified):
 
 @router.delete("/me/integrations/{provider}")
 def disconnect(provider: Literal["github","google"], account: Verified):
+    if not is_recent_auth(account):
+        raise HTTPException(403, "Sign out and sign in again before disconnecting a provider.")
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         if not conn.execute("SELECT password_hash FROM accounts WHERE user_id=?", (account["user_id"],)).fetchone()["password_hash"]:
@@ -276,6 +277,5 @@ def disconnect(provider: Literal["github","google"], account: Verified):
                 raise HTTPException(409, "Set a password or connect another sign-in provider first.")
         removed = conn.execute("DELETE FROM external_accounts WHERE user_id=? AND provider=?", (account["user_id"],provider))
         if removed.rowcount:
-            enqueue(conn, "provider_disconnected", f"{provider.title()} was disconnected from your Cohertia account.", "settings",
-                    user_id=account["user_id"])
+            security_notice(conn, account["user_id"], "provider_disconnected", f"{provider.title()} was disconnected from your Cohertia account.")
         return profile(conn, account["user_id"])

@@ -62,6 +62,7 @@ function Notifications({ mode }: { mode: Account['active_workspace'] }) {
         {['proposal','team','offer'].includes(item.kind) && <a href="#team">My Team</a>}
         {item.kind==='task' && <a href="#projects">Projects</a>}
         {item.kind==='evidence' && <a href="#evidence">Skill evidence</a>}
+        {item.kind==='security' && <a href="#settings">Account security</a>}
         {item.kind==='individual_offer' && <a href={mode === 'recruiter' ? '#pipeline' : '#candidate-offers'}>Recruitment proposals</a>}
       </TextRow>)}
     </> : <Empty title="You’re all caught up">Important updates will appear here.</Empty>}</Resource>

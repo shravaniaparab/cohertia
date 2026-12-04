@@ -10,11 +10,18 @@ from fastapi.testclient import TestClient
 from backend.app import database
 from backend.app.auth import create_account, passwords
 from backend.app.backup import snapshot
-from backend.app.database import db_session, init_db
+from backend.app.database import db_session, init_db, journal_mode
 from backend.app.main import app
 
 
 class DatabasePersistence(unittest.TestCase):
+    def test_journal_mode_uses_wal_only_on_fixed_sqlite_versions(self):
+        self.assertEqual(journal_mode((3, 40, 1)), "DELETE")
+        self.assertEqual(journal_mode((3, 51, 2)), "DELETE")
+        self.assertEqual(journal_mode((3, 51, 3)), "WAL")
+        self.assertEqual(journal_mode((3, 44, 6)), "WAL")
+        self.assertEqual(journal_mode((3, 50, 7)), "WAL")
+
     def test_saved_profile_across_server_lifespans_and_devices(self):
         folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.object(database, "DB_PATH", folder / "profile.db"))
@@ -59,7 +66,7 @@ class DatabasePersistence(unittest.TestCase):
         copy = folder / "snapshot.db"
         init_db(database)
         with db_session(database) as conn:
-            self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            self.assertEqual(conn.execute("PRAGMA journal_mode").fetchone()[0], journal_mode().lower())
 
         def store(index):
             with db_session(database) as conn:

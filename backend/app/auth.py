@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import hashlib
 import secrets
 import time
+from threading import BoundedSemaphore
 from typing import Annotated
 from uuid import uuid4
 
@@ -11,13 +12,14 @@ from fastapi import Depends, HTTPException, Request, Response
 
 from .config import secure_cookies
 from .database import db_session
-from .services.mail import queue_notification
+from .services.mail import enqueue, queue_notification
 
 COOKIE = "cohertia_session"
 SESSION_IDLE = 7 * 86400
 SESSION_MAX = 30 * 86400
 RECENT_AUTH_WINDOW = 600
 passwords = PasswordHasher()
+password_workers = BoundedSemaphore(2)
 dummy_hash = passwords.hash(secrets.token_urlsafe(40))
 
 
@@ -150,10 +152,23 @@ Reviewer = Annotated[object, Depends(require_reviewer)]
 
 
 def check_password(stored: str | None, password: str) -> bool:
+    if not password_workers.acquire(timeout=3):
+        raise HTTPException(503, "Sign-in is busy. Try again shortly.")
     try:
         return passwords.verify(stored or dummy_hash, password) and stored is not None
     except VerificationError:
         return False
+    finally:
+        password_workers.release()
+
+
+def hash_password(password: str) -> str:
+    if not password_workers.acquire(timeout=3):
+        raise HTTPException(503, "Account setup is busy. Try again shortly.")
+    try:
+        return passwords.hash(password)
+    finally:
+        password_workers.release()
 
 
 def require_member(conn, team_id: str, user_id: str):
@@ -169,3 +184,8 @@ def notify(conn, user_id: str, kind: str, message: str) -> None:
         (new_id(), user_id, kind, message, now()),
     )
     queue_notification(conn, user_id, kind, message)
+
+
+def security_notice(conn, user_id: str, kind: str, message: str) -> None:
+    notify(conn, user_id, "security", message)
+    enqueue(conn, kind, message, "settings", user_id=user_id)

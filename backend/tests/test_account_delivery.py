@@ -90,6 +90,7 @@ class AccountDelivery(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/auth/sessions/" + sessions[0]["id"]).status_code, 409)
         self.assertEqual(self.client.delete("/api/auth/sessions/" + sessions[1]["id"]).status_code, 204)
         self.assertEqual(second.get("/api/auth/me").status_code, 401)
+        self.assertTrue(any(item["kind"] == "security" for item in self.client.get("/api/notifications").json()))
         prefs = {"collaboration": True, "recruitment": False, "deadlines": True}
         self.assertEqual(self.client.put("/api/auth/notification-preferences", json=prefs).json(), prefs)
         self.assertEqual(self.client.get("/api/auth/notification-preferences").json(), prefs)

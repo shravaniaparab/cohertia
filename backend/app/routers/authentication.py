@@ -5,8 +5,8 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr, StringConstraints
 
 from ..auth import (
-    Account, COOKIE, SESSION_IDLE, check_password, create_account, create_session, is_recent_auth, passwords,
-    rate_limit, session_account, timestamp, token_hash,
+    Account, COOKIE, SESSION_IDLE, check_password, create_account, create_session, hash_password, is_recent_auth,
+    rate_limit, security_notice, session_account, timestamp, token_hash,
 )
 from ..config import app_origin, secure_cookies
 from ..database import db_session, jloads
@@ -104,7 +104,7 @@ def consume_link(conn, raw: str, purpose: str):
 def register(payload: Registration, request: Request):
     email = payload.email.casefold()
     rate_limit(request, "register", 8, email)
-    encoded = passwords.hash(payload.password)
+    encoded = hash_password(payload.password)
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         account = conn.execute("SELECT user_id,verified_at FROM accounts WHERE email=?", (email,)).fetchone()
@@ -132,7 +132,7 @@ def login(payload: Credentials, request: Request, response: Response):
             conn.execute("DELETE FROM auth_sessions WHERE token_hash=?", (token_hash(old),))
         create_session(conn, response, account["user_id"])
         if account["verified_at"]:
-            enqueue(conn, "sign_in", "A password sign-in to your Cohertia account succeeded.", "settings", user_id=account["user_id"])
+            security_notice(conn, account["user_id"], "sign_in", "A password sign-in to your Cohertia account succeeded.")
     return {"verified": account["verified_at"] is not None}
 
 
@@ -226,12 +226,12 @@ def forgot(payload: EmailInput, request: Request):
 @router.post("/reset")
 def reset(payload: ResetInput, request: Request):
     rate_limit(request, "reset", 15)
-    encoded = passwords.hash(payload.password)
+    encoded = hash_password(payload.password)
     with db_session() as conn:
         user_id = consume_link(conn, payload.token, "reset")
         conn.execute("UPDATE accounts SET password_hash=? WHERE user_id=?", (encoded, user_id))
         conn.execute("DELETE FROM auth_sessions WHERE user_id=?", (user_id,))
-        enqueue(conn, "password_change", "Your Cohertia password changed and existing sessions were signed out.", "login", user_id=user_id)
+        security_notice(conn, user_id, "password_change", "Your Cohertia password changed and existing sessions were signed out.")
     return {"message": "Password updated. Sign in with your new password."}
 
 
@@ -252,7 +252,7 @@ def revoke_session(session_id: str, account: Account):
     with db_session() as conn:
         revoked = conn.execute("DELETE FROM auth_sessions WHERE session_id=? AND user_id=?", (session_id, account["user_id"]))
         if revoked.rowcount and account["verified_at"]:
-            enqueue(conn, "session_revoked", "A session was signed out from your Cohertia account settings.", "settings", user_id=account["user_id"])
+            security_notice(conn, account["user_id"], "session_revoked", "A session was signed out from your Cohertia account settings.")
 
 
 @router.get("/notification-preferences")

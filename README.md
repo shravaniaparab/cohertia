@@ -10,8 +10,7 @@ Use Python 3.11 or later with SQLite 3.35 or later, and Node.js 22 or later. Run
 python -m venv .venv
 . .venv/bin/activate
 python -m pip install -r backend/requirements.txt
-cp .env.example .env
-uvicorn backend.app.main:app --reload --port 8000
+uvicorn backend.app.main:app --reload --port 8001
 ```
 
 Run the frontend in a second terminal.
@@ -22,13 +21,13 @@ npm ci
 npm run dev
 ```
 
-Open http://localhost:5173. Vite forwards API calls to the backend. Keep `COHERTIA_ORIGIN` identical to the URL you open in your browser. The SQLite database starts without users, teams, challenges, or listings. Set up SMTP or an OAuth provider before creating your first account.
+Copy the settings from .env.example to .env if you do not have a local file yet. Open http://localhost:5173. Vite forwards API calls to port 8001 unless COHERTIA_DEV_API is set. Keep COHERTIA_ORIGIN identical to the URL you open in your browser. New databases start without users, teams, challenges, or listings. Set up SMTP or an OAuth provider before creating your first account.
 
 ### Email
 
 Set `COHERTIA_SMTP_HOST`, `COHERTIA_SMTP_PORT`, `COHERTIA_SMTP_FROM`, and any required `COHERTIA_SMTP_USER` and `COHERTIA_SMTP_PASSWORD`. Set `COHERTIA_SMTP_TLS` to `starttls` or `ssl` according to your provider. The `local` setting supports a loopback-only test mail server such as Mailpit.
 
-Registration sends an expiring verification link. Sign in with the account you created when opening the link, then confirm it. This binds the verification action to both the account session and the email link. Password reset links expire after 30 minutes and invalidate existing sessions when used. If delivery fails, the app reports the failure and lets the user request a new link.
+Registration requests an expiring verification link through the configured SMTP relay. Sign in with the account you created when opening the link, then confirm it. You can resend after the 45-second cooldown, check verification status, or correct an unverified address after entering your password. Password reset links expire after 30 minutes and invalidate existing sessions when used. Settings lists active sessions and controls optional team, recruitment and deadline emails. A relay acceptance is distinct from inbox delivery. Production sender setup and acceptance are in [Deployment](DEPLOYMENT.md).
 
 ### OAuth and GitHub
 
@@ -65,7 +64,7 @@ npm --prefix frontend run build
 uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
 
-The backend serves the built frontend and API on the same origin. Run it behind an HTTPS reverse proxy, set `COHERTIA_ORIGIN` to the exact public HTTPS origin, and put `COHERTIA_DB` on a persistent local volume. Forward client IPs only from a trusted proxy for correct rate limiting. Set request body limits at the proxy, allowing at least 5 MiB for team evidence files. Use SMTP credentials supplied through the deployment secret store. Configure a backup and restore process for SQLite and test it before opening the instance to users.
+The backend serves the built frontend and API on the same origin. For Render setup, OAuth callbacks, SMTP and DNS, the SQLite volume and recovery, and operating costs, see [Deployment](DEPLOYMENT.md). Production safeguards and known limits are documented in [Security](SECURITY.md). The Blueprint prepares configuration for operator review.
 
 The app creates its schema and runs the numbered SQL migrations in `backend/app/migrations/` at startup. Each applied migration is recorded in `schema_migrations`. To run the same migration step separately with the configured environment:
 
@@ -103,7 +102,7 @@ The API suite starts temporary databases and checks registration, verification, 
 
 ## External challenge discovery
 
-Builders can suggest a public official HTTPS link in Discover challenges. A different reviewer checks the source, organiser, availability and publication permission before listing it. Approval records the reviewer’s timestamp. Published entries distinguish the listing platform from the organiser and link to the original and any supplied official registration page. Dates and other facts can be left unspecified. External registration and submissions go through the original organiser. Closed events remain discoverable under Archived. Saved lists are private. Recommendations show matches against self-reported skills, interests and learning goals, with suggested skills labelled separately from the source’s requirements.
+Anyone can browse reviewed external challenges on the public homepage and in Explore, including archived listings. Builders can suggest a public official HTTPS link in Discover challenges. A different reviewer checks the source, organiser, availability and publication permission before listing it. Approval records the reviewer’s timestamp. Published entries distinguish the listing platform from the organiser and link to the original and any supplied official registration page. Dates and other facts can be left unspecified. External registration and submissions go through the original organiser. Saved lists are private. Recommendations show matches against self-reported skills, interests and learning goals, with suggested skills labelled separately from the source’s requirements.
 
 The test suite exercises submission and review with a real [archived NASA Space Apps challenge](https://www.spaceappschallenge.org/2025/challenges/a-world-away-hunting-for-exoplanets-with-ai/), using an isolated database. Live databases receive no seed listings. Use the source’s public page to confirm the current status and only reproduce text you are permitted to share.
 

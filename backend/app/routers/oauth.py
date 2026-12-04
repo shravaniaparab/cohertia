@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 import httpx
 
-from ..auth import COOKIE, create_account, create_session, rate_limit, session_account, timestamp, token_hash
+from ..auth import COOKIE, create_account, create_session, is_recent_auth, rate_limit, security_notice, session_account, timestamp, token_hash
 from ..config import app_origin, secure_cookies
 from ..database import db_session, jdumps
 from ..services.mail import enqueue
@@ -48,6 +48,8 @@ def start(provider: Provider, request: Request, connect: bool = False, intent: I
     requires_session = connect or intent == "delete"
     if requires_session and (not account or not account["verified_at"]):
         raise HTTPException(403, "Sign in with a verified account first.")
+    if connect and not is_recent_auth(account):
+        raise HTTPException(403, "Sign out and sign in again before connecting another provider.")
     # External linking or account-deletion reauthentication must be initiated from Cohertia.
     if requires_session and request.headers.get("sec-fetch-site") not in {None, "same-origin"}:
         raise HTTPException(403, "Open this action from Cohertia.")
@@ -141,6 +143,8 @@ def callback(provider: Provider, request: Request, state: str = "", code: str = 
     scoped_user = saved["user_id"]
     if scoped_user and (not current or current["user_id"] != scoped_user or not current["verified_at"]):
         return response
+    if scoped_user and intent != "delete" and not is_recent_auth(current):
+        return response
     try:
         subject, email, summary = oauth_identity(provider, code, saved["verifier"], provider == "github" and intent != "delete")
     except (httpx.HTTPError, KeyError, TypeError, ValueError):
@@ -190,8 +194,8 @@ def callback(provider: Provider, request: Request, state: str = "", code: str = 
             if created:
                 enqueue(conn, "welcome", "Welcome to Cohertia. You can finish setting up your workspace now.", "home", user_id=user_id)
             else:
-                enqueue(conn, "sign_in", f"A {provider.title()} sign-in to your Cohertia account succeeded.", "settings", user_id=user_id)
+                security_notice(conn, user_id, "sign_in", f"A {provider.title()} sign-in to your Cohertia account succeeded.")
         elif not linked:
-            enqueue(conn, "provider_connected", f"{provider.title()} was connected to your Cohertia account.", "settings", user_id=user_id)
+            security_notice(conn, user_id, "provider_connected", f"{provider.title()} was connected to your Cohertia account.")
     response.headers["location"] = f"{app_origin()}/#{'integration' if scoped_user else 'home'}"
     return response
