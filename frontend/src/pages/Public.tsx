@@ -26,7 +26,7 @@ export function Landing() {
         <div className="journey-grid">{journey.map(([Icon,title,text]) => <article key={title}><Icon size={22} aria-hidden="true"/><h3>{title}</h3><p>{text}</p></article>)}</div>
       </section>
     </main>
-    <footer className="public-footer"><Brand/><a href="#register">Join Cohertia <ArrowRight size={15}/></a></footer>
+    <footer className="public-footer"><Brand/><a href="#partnerships">Partner with Cohertia</a><a href="#register">Join Cohertia <ArrowRight size={15}/></a></footer>
   </div>;
 }
 

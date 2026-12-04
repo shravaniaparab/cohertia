@@ -119,3 +119,9 @@ Scheduled synchronisation, automatic withdrawal detection, and live adapters nee
 ### Matching around a challenge
 
 Builders can join matching for a particular challenge independently of the general pool. The existing optimizer proposes consenting builders with complementary tracks, taking known team-size bounds, listed skills, commitment and schedule compatibility into account. A successful proposal attaches the challenge to the project and displays official links when available. Proposals explain skill coverage, gaps and estimated overlap. Team projects link to challenge recommendations based on the team’s aggregate interests and listed skills. Match scores currently use self-reported skills. Cohertia does not infer eligibility or register the team with an external organiser.
+
+## Organiser portal and partnerships
+
+Approved organisers can publish native events, add problem statements and announcements, view registrations and team submissions, assign verified judges, and record participation and achievements. Builders can register individually when the team-size range allows it. A team member can register an active team after linking the event in its project. Judging submissions are visible to the event owner and assigned judges, and judges cannot score their own team. Organisers can publish results in announcements. Automated aggregation and public judge rankings are pending.
+
+The public partnership form sends requests to a private reviewer queue. A reviewer can approve or decline with a recorded rationale. Approval records the partnership decision without assigning any native event a partner badge. Linking approved partnerships to organisations and displaying the badge, organisational co-ownership, and dedicated event analytics remain pending.

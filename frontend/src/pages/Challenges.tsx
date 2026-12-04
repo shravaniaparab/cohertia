@@ -20,6 +20,7 @@ interface Listing {
   registration_opens_at:string|null; registration_deadline:string|null; submission_deadline:string|null;
   event_ends_at:string|null; published_at:string|null;
   archived?:boolean;
+  native_event?:boolean;
 }
 
 function displayTime(value: string) {
@@ -61,6 +62,7 @@ function ListingCard({ item, reload, matching, refreshMatching, teamId }: { item
     {item.reasons.length > 0 && <ul className="rationale">{item.reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>}
     {item.freshness_warning && <Notice message={item.freshness_warning}/>}
     {external && <><p className="muted">Register and submit through the original organiser’s process. {item.status === 'archived' && 'This listing is retained for reference and practice.'}</p><OfficialLinks listing={item}/></>}
+    {item.native_event && <a className="button secondary" href={`#event/${item.id}`}>Open event and registration</a>}
     {matchable && minimum <= maximum && matching && !matching.team_id && <div className="section narrow">
       {!interested ? <Form button="Join challenge matching" submit={async fields => {
         await request(`/matching/challenges/${item.id}/interest`,'PUT',{team_size:Number(str(fields,'team_size'))}); refreshMatching();
@@ -161,6 +163,7 @@ export function ProjectChallenge({ id }: { id: string }) {
     {item.eligibility && <p>Eligibility · {item.eligibility}</p>}
     {item.submission_deadline && <p>Official submission deadline · {displayTime(item.submission_deadline)}</p>}
     {item.official_url && <><OfficialLinks listing={item}/><p>Send your official entry through the organiser. Cohertia records your team’s work here.</p></>}
+    {item.native_event && <a className="button secondary" href={`#event/${item.id}`}>Open event and registration</a>}
   </section>}</Resource>;
 }
 

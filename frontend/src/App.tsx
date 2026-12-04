@@ -7,13 +7,14 @@ import { AuthPage, Landing } from './pages/Public';
 import { Onboarding, ProfilePage, Settings } from './pages/Profile';
 import { Discover, Messages, MyTeam, Projects } from './pages/Collaboration';
 import { EvidencePage, Opportunities, Recruiting, ReviewQueue } from './pages/Professional';
-import { ChooseRole, OrganiserOverview, OrganiserReview, PendingWorkspace, PublishEvent, RecruiterOverview, RoleAccess, RoleApplication, workspaceLabels } from './pages/RoleWorkspaces';
+import { ChooseRole, OrganiserOverview, OrganiserReview, PendingWorkspace, RecruiterOverview, RoleAccess, RoleApplication, workspaceLabels } from './pages/RoleWorkspaces';
 import { ChallengeDiscovery, ChallengeReview } from './pages/Challenges';
+import { Judging, ManageEvent, NativeEvent, PartnershipPage, PartnershipReview, PublishNativeEvent } from './pages/Events';
 
 const nav = [
   ['home','Home',House],['challenges','Discover challenges',Compass],['discover','Find teammates',Users],['team','My Team',Users],['projects','Projects',FolderKanban],
   ['evidence','Skill portfolio',ShieldCheck],['opportunities','Job opportunities',BriefcaseBusiness],['messages','Messages',MessageSquare],['notifications','Notifications',Bell],
-  ['profile','Profile',UserRound],['settings','Settings',Settings2],
+  ['judging','Judging',ShieldCheck],['profile','Profile',UserRound],['settings','Settings',Settings2],
 ] as const;
 
 function Home({ account }: { account: Account }) {
@@ -101,6 +102,7 @@ export function App() {
   }, [account,reload]);
 
   const authRoute = ['login','register','verify','resend','forgot','reset','oauth-error','oauth-existing','oauth-email'].includes(route.split('/')[0]);
+  if (route === 'partnerships') return <PartnershipPage/>;
   if (error && account===undefined) return <div className="narrow startup"><Brand/><Notice error={error}/><button className="secondary" onClick={() => void reload().catch(() => {})}>Try again</button></div>;
   if (account===undefined) return <div className="narrow startup"><Brand/><Skeleton/></div>;
   if (authRoute) return <AuthPage key={route} route={route} account={account} reload={reload}/>;
@@ -121,15 +123,17 @@ export function App() {
     </div> : <ChooseRole account={account} reload={reload}/>}</main>
   </div>;
 
-  const [page, query = ''] = route.split('?');
+  const [path, query = ''] = route.split('?');
+  const [page, record] = path.split('/');
   const current = page || 'home';
   const mode = account.active_workspace;
   const commonLinks = [['notifications','Notifications',Bell],['settings','Settings',Settings2]] as const;
   const overview = ['home','Overview',House] as const;
   const links = mode === 'builder' ? nav : mode === 'recruiter' ? [overview,['recruiting','Discover talent and teams',Users] as const,
     ['opportunities','Manage listings',BriefcaseBusiness] as const,...commonLinks] : mode === 'organiser' ? [overview,
-    ['publish-event','Publish a challenge',Building2] as const,...commonLinks] : mode === 'reviewer' ? [overview,
-    ['organiser-review','Organiser verification',ShieldCheck] as const,['challenge-review','External challenge review',Compass] as const,...commonLinks] : [overview,...commonLinks];
+    ['publish-event','Create event',Building2] as const,...commonLinks] : mode === 'reviewer' ? [overview,
+    ['organiser-review','Organiser verification',ShieldCheck] as const,['challenge-review','External challenge review',Compass] as const,
+    ['partnership-review','Partnership requests',Building2] as const,...commonLinks] : [overview,...commonLinks];
   const builderViews = {
     challenges:<ChallengeDiscovery key={query} teamId={new URLSearchParams(query).get('team')}/>, discover:<Discover account={account}/>, team:<MyTeam/>, projects:<Projects account={account}/>, messages:<Messages/>,
     opportunities:<Opportunities/>, evidence:<EvidencePage/>, profile:<ProfilePage onSaved={() => void reload().catch(() => {})}/>,
@@ -139,8 +143,10 @@ export function App() {
   let view = <PendingWorkspace account={account} reload={reload}/>;
   if (mode === 'builder') view = builderViews[current as keyof typeof builderViews] || <Home account={account}/>;
   if (mode === 'recruiter') view = current === 'recruiting' ? <Recruiting/> : current === 'opportunities' ? <Opportunities manage/> : <RecruiterOverview/>;
-  if (mode === 'organiser') view = current === 'publish-event' ? <PublishEvent/> : <OrganiserOverview/>;
-  if (mode === 'reviewer') view = current === 'organiser-review' ? <OrganiserReview/> : current === 'challenge-review' ? <ChallengeReview/> : <ReviewQueue/>;
+  if (mode === 'organiser') view = current === 'publish-event' ? <PublishNativeEvent/> : current === 'manage-event' && record ? <ManageEvent key={record} id={record}/> : <OrganiserOverview/>;
+  if (mode === 'reviewer') view = current === 'organiser-review' ? <OrganiserReview/> : current === 'challenge-review' ? <ChallengeReview/> : current === 'partnership-review' ? <PartnershipReview/> : <ReviewQueue/>;
+  if (current === 'event' && record) view = <NativeEvent key={record} id={record}/>;
+  if (current === 'judging') view = <Judging id={record}/>;
   if (current === 'notifications') view = <Notifications/>;
   if (current === 'settings') view = settingsView;
   if (current === 'setup-builder' && !account.builder_ready) view = <Onboarding reload={async () => {

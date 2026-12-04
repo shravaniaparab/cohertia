@@ -1,4 +1,5 @@
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import tempfile
 import unittest
@@ -163,6 +164,51 @@ class CohertiaAPI(unittest.TestCase):
         recommendations = frontend.get(f"/api/challenges?team_id={team}&recommended=true").json()
         self.assertEqual(recommendations[0]["id"], challenge_id)
         self.assertIn("Matches your interest in Education", recommendations[0]["reasons"])
+
+    def test_organiser_event_and_partnership_workflows(self):
+        organiser, organiser_id, _ = self.register("event-owner")
+        reviewer, reviewer_id, _ = self.register("event-reviewer")
+        builder, _, _ = self.register("event-builder")
+        self.onboard(builder, "Event builder")
+        with database.db_session() as conn:
+            conn.execute("UPDATE accounts SET reviewer=1 WHERE user_id=?", (reviewer_id,))
+        affiliation = {"organisation":"Example Organisation", "name":"Event lead", "designation":"Programme lead",
+                       "official_email":"contact@example.org", "website":"https://example.org", "evidence":"Directory listing",
+                       "description":"An event affiliation fixture"}
+        self.assertEqual(organiser.post("/api/workspaces/organiser/application", json=affiliation).status_code, 202)
+        data = {"title":"Example event", "domain":"Education", "summary":"Build accessible educational resources.",
+                "eligibility":"Open to test participants", "format":"online", "team_min":1, "team_max":4,
+                "registration_deadline":(datetime.now(UTC)+timedelta(days=1)).isoformat(),
+                "submission_deadline":(datetime.now(UTC)+timedelta(days=2)).isoformat()}
+        self.assertEqual(organiser.post("/api/events", json=data).status_code, 403)
+        approval = {"decision":"approved", "notes":"Confirmed the fixture affiliation."}
+        self.assertEqual(reviewer.post(f"/api/workspaces/organiser/verification/{organiser_id}", json=approval).status_code, 200)
+        result = organiser.post("/api/events", json=data)
+        self.assertEqual(result.status_code, 201, result.text)
+        event = '/api/events/' + result.json()['id']
+        self.assertEqual(builder.get(event+'/manage').status_code, 403)
+        statement = organiser.post(event+'/statements', json={"title":"Improve accessibility", "summary":"Make a keyboard-accessible demo."})
+        self.assertEqual(statement.status_code, 201, statement.text)
+        self.assertEqual(builder.post(event+'/registrations', json={"statement_id":statement.json()['id']}).status_code, 201)
+        self.assertEqual(builder.post(event+'/registrations', json={"statement_id":statement.json()['id']}).status_code, 201)
+        registrations = organiser.get(event+'/manage').json()['registrations']
+        self.assertEqual(len(registrations), 1)
+        self.assertEqual(organiser.put(event+f"/registrations/{registrations[0]['id']}/completion", json={"achievement":"Participant"}).status_code, 200)
+        self.assertEqual(builder.get(event).json()['achievements'], ['Participant'])
+        self.assertEqual(reviewer.get(event+'/judging').status_code, 404)
+        self.assertEqual(organiser.post(event+'/judges', json={"email":"event-reviewer@example.org"}).status_code, 201)
+        self.assertEqual(reviewer.get(event+'/judging').status_code, 200)
+        self.assertEqual(builder.get(event+'/judging').status_code, 404)
+        self.assertEqual(organiser.post(event+'/announcements', json={"title":"Event update","body":"The fixture event is now open."}).status_code, 201)
+        self.assertEqual(builder.get(event).json()['announcements'][0]['title'], 'Event update')
+        partnership = self.client.post('/api/events/partnerships', json={"organisation_name":"Example Organisation", "website":"https://example.org",
+            "contact_name":"Test contact", "contact_email":"contact@example.org", "goals":"Coordinate an education event."})
+        self.assertEqual(partnership.status_code, 202, partnership.text)
+        self.assertEqual(builder.get('/api/events/partnerships/review').status_code, 403)
+        self.assertEqual(reviewer.get('/api/events/partnerships/review').json()[0]['id'], partnership.json()['id'])
+        review_url = f"/api/events/partnerships/{partnership.json()['id']}/review"
+        self.assertEqual(reviewer.post(review_url, json=approval).json()['status'], 'approved')
+        self.assertEqual(reviewer.post(review_url, json=approval).status_code, 404)
 
     def test_registration_tokens_and_sessions(self):
         self.assertEqual(self.client.get("/api/health").status_code,200)

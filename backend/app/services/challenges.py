@@ -84,6 +84,7 @@ def serialize_challenge(row, at, saved_ids, details):
     return {
         'id': row['id'], 'title': row['title'], 'domain': row['domain'], 'organiser': organiser,
         'summary': row['problem_statement'], 'category': category, 'source_platform': source,
+        'native_event': row['source'] == 'organisation',
         'official_url': row['canonical_url'] or (row['external_url'] if external else None),
         'registration_url': row['registration_url'], 'format': row['event_format'] if row['format_known'] else None,
         'eligibility': row['eligibility'] or None,

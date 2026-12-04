@@ -87,25 +87,13 @@ export function RecruiterOverview() {
 
 export function OrganiserOverview() {
   const resource = useResource<{affiliation:{organisation:string; website:string} | null; events:{id:string; title:string; status:string; deadline:string}[]}>('/workspaces/organiser/overview');
-  return <><PageTitle title="Organiser overview" description="Review the events published from your verified account."><ActionLink to="publish-event">Publish a challenge</ActionLink></PageTitle>
+  return <><PageTitle title="Organiser overview" description="Review the events published from your verified account."><ActionLink to="publish-event">Create event</ActionLink></PageTitle>
+    <p><a href="#partnerships">Request a Cohertia partnership</a></p>
     <Resource resource={resource}>{data => <section className="section"><h2>{data.affiliation?.organisation || 'My hackathons'}</h2>
-      {data.events.length ? data.events.map(event => <TextRow key={event.id} title={event.title} subtitle={label(event.status) + (event.deadline ? ' · ' + dates(event.deadline) : '')}/>)
+      {data.events.length ? data.events.map(event => <TextRow key={event.id} title={event.title} subtitle={label(event.status) + (event.deadline ? ' · ' + dates(event.deadline) : '')}>
+        <ActionLink to={`manage-event/${event.id}`} secondary>Manage event</ActionLink></TextRow>)
         : <Empty title="You haven’t published a challenge"/>}
     </section>}</Resource></>;
-}
-
-export function PublishEvent() {
-  return <div className="narrow"><PageTitle title="Publish an organisation challenge"/>
-    <Form button="Publish challenge" submit={async fields => {
-      await request('/hackathons','POST',{title:str(fields,'title'), domain:str(fields,'domain'), source:'organisation',
-        problem_statement:str(fields,'problem_statement'), deadline:str(fields,'deadline') || null,
-        desired_skills:split(str(fields,'skills'))});
-      go('home');
-    }}>
-      <Field name="title" label="Title" required max={100}/><Field name="domain" label="Domain" required max={100}/>
-      <Area name="problem_statement" label="Problem statement" required max={5000}/>
-      <Field name="deadline" label="Deadline" type="date"/><Field name="skills" label="Skills, separated by commas"/>
-    </Form></div>;
 }
 
 interface OrganiserRequest {
