@@ -1,3 +1,6 @@
+export type Category = 'builder' | 'recruiter' | 'organiser';
+export type WorkspaceMode = Category | 'reviewer';
+
 export interface Account {
   id: string;
   name: string;
@@ -7,8 +10,15 @@ export interface Account {
   onboarding_step: number;
   onboarded: boolean;
   recruiter_status: 'none' | 'pending' | 'approved' | 'declined';
+  organiser_status: Account['recruiter_status'];
+  account_category: Category;
+  active_workspace: WorkspaceMode | null;
+  available_workspaces: WorkspaceMode[];
+  builder_ready: boolean;
   reviewer: boolean;
   has_password: boolean;
+  connected_providers: string[];
+  recent_auth: boolean;
   expires_at: number;
   session_max_expires_at: number;
 }
@@ -45,9 +55,11 @@ export interface Team {
 }
 export interface Proposal {
   id: string; status: string; decision: string; team_id?: string; rationale: string[];
+  challenge_title?: string | null;
   members: { name: string; headline: string; role: string; decision: string }[];
 }
-export interface Matching { in_pool: boolean; team_size: number | null; team_id: string | null; proposals: Proposal[] }
+export interface Matching { in_pool: boolean; team_size: number | null; team_id: string | null; proposals: Proposal[];
+  challenge_interests: {hackathon_id:string; title:string; desired_team_size:number}[] }
 export interface Task { id: string; title: string; description: string; assignee_id: string | null; status: string; due_date: string | null; evidence_url: string | null }
 export interface Milestone { id: string; title: string; description: string; target_date: string; status: string }
 export interface Workspace {

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { dates, go, label, request, split } from '../api';
 import { Account, Challenge, Matching, Offer, Team, Workspace } from '../types';
 import { ActionLink, Area, Confirm, Empty, Field, Form, Notice, PageTitle, Resource, Select, TextRow, optional, str, useAction, useResource } from '../components/UI';
+import { ProjectChallenge } from './Challenges';
 
 export const sources = [['community','Community idea'],['platform','Platform curated'],['organisation','Organisation sponsored'],['external','External hackathon'],['ai_generated','AI generated']] as const;
 
@@ -15,7 +16,7 @@ function Proposals({ data, reload }: { data: Matching; reload: () => void }) {
   }
   return <>
     {proposals.map(proposal => <section className="section" key={proposal.id}>
-      <h2>Team proposal</h2><ul className="rationale">{proposal.rationale.map(reason => <li key={reason}>{reason}</li>)}</ul>
+      <h2>{proposal.challenge_title ? `Team proposal for ${proposal.challenge_title}` : 'Team proposal'}</h2><ul className="rationale">{proposal.rationale.map(reason => <li key={reason}>{reason}</li>)}</ul>
       {proposal.members.map((member,index) => <TextRow key={index} title={member.name} subtitle={[member.headline,label(member.role)].filter(Boolean).join(' · ')}><span className="status">{label(member.decision)}</span></TextRow>)}
       <div className="actions">
         {proposal.decision !== 'accepted' && <button className="button" disabled={action.pending} onClick={() => action.run(() => decide(proposal.id,'accepted'),'Response recorded.')}>Accept invitation</button>}
@@ -34,7 +35,7 @@ export function Discover({ account }: { account: Account }) {
   const challenges = useResource<Challenge[]>('/hackathons?q='+encodeURIComponent(query)+'&'+(source ? 'source='+source : ''));
   const action = useAction();
   const [waiting,setWaiting] = useState('');
-  const available = sources.filter(([value]) => ['community','external'].includes(value) || account.reviewer || (value==='organisation' && account.recruiter_status==='approved'));
+  const available = sources.filter(([value]) => value === 'community' || (value !== 'external' && (account.reviewer || (value==='organisation' && account.organiser_status==='approved'))));
   return <>
     <PageTitle title="Discover" description="Find collaborators and explore what you could build together."/>
     <Resource resource={matching}>{data => {
@@ -55,6 +56,11 @@ export function Discover({ account }: { account: Account }) {
             {waiting && <Empty title="Waiting for compatible people">{waiting} You can return and search again as more people join.</Empty>}
           </>}
         <Notice {...action.notice}/><Proposals data={data} reload={matching.reload}/>
+        {data.challenge_interests.length > 0 && <><h3>Challenge matching interests</h3>
+          {data.challenge_interests.map(item => <TextRow key={item.hackathon_id} title={item.title} subtitle={`Team of ${item.desired_team_size}`}>
+            <button className="secondary" disabled={action.pending} onClick={() => action.run(async () => {
+              await request(`/matching/challenges/${item.hackathon_id}/interest`,'DELETE'); matching.reload();
+            },'Interest removed.')}>Leave challenge matching</button></TextRow>)}</>}
       </section>;
     }}</Resource>
     <section className="section"><div className="section-heading"><h2>Project challenges</h2><button className="secondary" type="button" onClick={() => setForm(!form)}>{form ? 'Close form' : 'Add a challenge'}</button></div>
@@ -77,7 +83,7 @@ export function Discover({ account }: { account: Account }) {
         {item.deadline && <p className="muted">Deadline {dates(item.deadline)}</p>}
         {item.desired_skills.length > 0 && <p className="muted">Relevant skills · {item.desired_skills.join(', ')}</p>}
         <div className="actions">{item.external_url && <a href={item.external_url} target="_blank" rel="noreferrer">View source</a>}</div>
-      </article>) : <Empty title={query || source ? 'No challenges match your filters' : 'No published challenges yet'}>Share an idea or add a link to an external hackathon.</Empty>}</Resource>
+      </article>) : <Empty title={query || source ? 'No challenges match your filters' : 'No published challenges yet'}>Share a community idea or browse <a href="#challenges">reviewed external challenges</a>.</Empty>}</Resource>
     </section>
   </>;
 }
@@ -142,6 +148,8 @@ function WorkspacePanel({ data, reload, account }: { data: Workspace; reload: ()
     <div className="section-heading"><div><h2>{team.project_title || 'Start your project'}</h2><p className="preserve muted">{team.project_summary || 'Give the team a shared goal and choose an idea or challenge.'}</p>
       {team.github_repo && <a target="_blank" rel="noreferrer" href={team.github_repo}>Open project repository</a>}
     </div><button className="secondary" onClick={() => setEditing(!editing)}>{editing ? 'Close editor' : team.project_title ? 'Edit project' : 'Set up project'}</button></div>
+    <ActionLink to={`challenges?team=${team.id}`} secondary>Find challenges for this team</ActionLink>
+    {team.hackathon_id && <ProjectChallenge id={team.hackathon_id}/>}
     {editing && <section className="section narrow"><Resource resource={challenges}>{items => <Form button="Save project" success="Project saved." submit={fields => save('/project','PUT',{
       name:str(fields,'name'),title:str(fields,'title'),objectives:str(fields,'objectives'),hackathon_id:optional(fields,'challenge'),repository:optional(fields,'repo'),
     })}>

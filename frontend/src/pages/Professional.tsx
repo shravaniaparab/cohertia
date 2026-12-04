@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { dates, label, request, split } from '../api';
-import { Account, Dispute, Evidence, Offer, Opportunity } from '../types';
+import { Dispute, Evidence, Offer, Opportunity } from '../types';
 import { ActionLink, Area, Confirm, Empty, Field, Form, Notice, PageTitle, Resource, Select, TextRow, optional, str, useAction, useResource } from '../components/UI';
 import { employment } from './Profile';
+import { ListingMatches, MatchExplanation, OfferCandidate } from './RecruitmentPipeline';
 
 const opportunityTypes = [...employment,['team_contract','Team contract']] as const;
 const evidenceSources = [['artifact','Work artifact'],['github','GitHub repository or contribution'],['assessment','Technical assessment'],['project','Completed project'],['peer_review','Peer review']] as const;
@@ -64,8 +65,8 @@ function OpportunityList({ recruiter = false }: { recruiter?: boolean }) {
   </>;
 }
 
-export function Opportunities({ account }: { account: Account }) {
-  return <><PageTitle title="Opportunities" description="Explore genuine listings and see where they overlap with your profile."/>{account.recruiter_status==='approved' && <ActionLink to="recruiting" secondary>Recruiting workspace</ActionLink>}<OpportunityList recruiter={account.recruiter_status==='approved'}/></>;
+export function Opportunities({ manage = false }: { manage?: boolean }) {
+  return <><PageTitle title={manage ? 'Manage listings' : 'Job opportunities'} description={manage ? 'Publish and close listings for your organisation.' : 'Explore genuine listings and see where they overlap with your profile.'}/><OpportunityList recruiter={manage}/></>;
 }
 
 export function EvidencePage() {
@@ -125,28 +126,53 @@ export function Recruiting() {
   const [query,setQuery] = useState('');
   const [blind,setBlind] = useState(false);
   const [target,setTarget] = useState<Discovery['teams'][number] | null>(null);
+  const [individual,setIndividual] = useState<Discovery['candidates'][number] | null>(null);
+  const [listing,setListing] = useState('');
+  const [view,setView] = useState<'both'|'individual'|'team'>('both');
   const resource = useResource<Discovery>(`/recruitment/discover?q=${encodeURIComponent(query)}&blind=${blind}`);
   const offers = useResource<Offer[]>('/recruitment/offers');
+  const listings = useResource<{id:string; title:string; status:string}[]>('/recruitment/my-opportunities');
+  const matches = useResource<ListingMatches>(listing ? `/recruitment/pipeline/recommendations?opportunity_id=${encodeURIComponent(listing)}` : null);
+  const action = useAction();
+  function addToShortlist(type: 'candidate'|'team', id: string) {
+    return action.run(async () => { await request(`/recruitment/pipeline/shortlist/${type}/${id}`,'PUT',{}); },'Added to your shortlist.');
+  }
   return <>
-    <PageTitle title="Recruiting" description="Find consenting candidates and teams with documented work."><ActionLink to="opportunities" secondary>Manage opportunities</ActionLink></PageTitle>
+    <PageTitle title="Recruiting" description="Find consenting candidates and teams with documented work."><ActionLink to="pipeline" secondary>Open pipeline</ActionLink></PageTitle>
     <div className="form-grid filters">
       <label className="field"><span>Search skills, people or teams</span><input type="search" value={query} onChange={event => setQuery(event.target.value)}/></label>
       <label className="check"><input type="checkbox" checked={blind} onChange={event => setBlind(event.target.checked)}/>Hide names and identifying links</label>
+      <label className="field"><span>Show</span><select value={view} onChange={event => setView(event.target.value as typeof view)}>
+        <option value="both">Individuals and teams</option><option value="individual">Individuals</option><option value="team">Teams</option></select></label>
+      <label className="field"><span>Recommendations for listing</span><select value={listing} onChange={event => setListing(event.target.value)}>
+        <option value="">All consenting profiles</option>{listings.data?.filter(item => item.status === 'open').map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>
     </div>
-    <Resource resource={resource}>{data => <div className="split-layout">
-      <section><h2>Individuals</h2>{data.candidates.length ? data.candidates.map(candidate => <article className="listing" key={candidate.id}>
+    <Notice {...action.notice}/>{listing && matches.error && <Notice error={matches.error}/>}
+    <Resource resource={resource}>{data => {
+      const matchingCandidates = listing ? matches.data?.candidates.flatMap(match => data.candidates.filter(item => item.id === match.id)) || [] : data.candidates;
+      const matchingTeams = listing ? matches.data?.teams.flatMap(match => data.teams.filter(item => item.id === match.id)) || [] : data.teams;
+      if (listing && !matches.data && !matches.error) return <p role="status">Checking shared evidence against the listing…</p>;
+      return <div className="split-layout">
+      {view !== 'team' && <section><h2>Individuals</h2>{matchingCandidates.length ? matchingCandidates.map(candidate => <article className="listing" key={candidate.id}>
         <h3>{candidate.name || 'Candidate'}</h3>{candidate.headline && <p>{candidate.headline}</p>}
         <ul>{candidate.evidence.map((item,index) => <li key={index}>{item.skill_name} · {evidenceStates[item.status]}{item.reference && <> · <a href={item.reference} target="_blank" rel="noreferrer">{item.title}</a></>}</li>)}</ul>
-      </article>) : <Empty title="No matching candidates">Individuals appear after they opt in and have reviewed evidence to share.</Empty>}</section>
-      <section><h2>Established teams</h2>{data.teams.length ? data.teams.map(team => <article className="listing" key={team.id}>
+        <MatchExplanation match={listing ? matches.data?.candidates.find(match => match.id === candidate.id) : undefined}/>
+        <div className="actions"><button className="secondary" disabled={action.pending} onClick={() => addToShortlist('candidate',candidate.id)}>Shortlist candidate</button>
+          <button className="button" onClick={() => setIndividual(candidate)}>Send proposal</button></div>
+      </article>) : <Empty title="No matching candidates">Individuals appear after they opt in and have reviewed evidence to share.</Empty>}</section>}
+      {view !== 'individual' && <section><h2>Established teams</h2>{matchingTeams.length ? matchingTeams.map(team => <article className="listing" key={team.id}>
         <h3>{team.name || 'Consenting team'}</h3>{team.title && <p>{team.title}</p>}{team.skills.length > 0 && <p>Members’ shared project evidence · {team.skills.join(', ')}</p>}
         {team.projects.map(project => <p key={project.submitted_at}><a href={project.repo_url} target="_blank" rel="noreferrer">{project.title}</a> · {dates(project.submitted_at)}</p>)}
-        <button className="secondary" onClick={() => setTarget(team)}>Send a team offer</button>
-      </article>) : <Empty title="No matching teams">Teams appear after all members opt in and the team submits a project.</Empty>}</section>
-    </div>}</Resource>
+        <MatchExplanation match={listing ? matches.data?.teams.find(match => match.id === team.id) : undefined}/>
+        <div className="actions"><button className="secondary" disabled={action.pending} onClick={() => addToShortlist('team',team.id)}>Shortlist team</button>
+          <button className="button" onClick={() => setTarget(team)}>Send team offer</button></div>
+      </article>) : <Empty title="No matching teams">Teams appear after all members opt in and the team submits a project.</Empty>}</section>}
+    </div>; }}</Resource>
     <section className="section"><h2>Recruitment activity</h2><Resource resource={offers}>{items => items.length ? items.map(item => <TextRow key={item.id} title={item.title} subtitle={label(item.status)}/>) : <Empty title="No recruitment offers sent">Team responses appear here once you send an offer.</Empty>}</Resource></section>
+    {individual && <OfferCandidate candidate={individual} listingId={listing} onClose={() => setIndividual(null)}/>}
     {target && <Confirm title={'Send an offer to '+(target.name || 'this team')} onClose={() => setTarget(null)}>
-      <Form button="Send offer" submit={async fields => { await request('/recruitment/offers','POST',{team_id:target.id,title:str(fields,'title'),message:str(fields,'message'),compensation:str(fields,'compensation')}); offers.reload(); setTarget(null); }}>
+      <Form button="Send offer" submit={async fields => { await request('/recruitment/offers','POST',{team_id:target.id,opportunity_id:listing || null,engagement_type:str(fields,'engagement_type'),title:str(fields,'title'),message:str(fields,'message'),compensation:str(fields,'compensation')}); offers.reload(); setTarget(null); }}>
+        <Select name="engagement_type" label="Engagement type" choices={ [['project_contract','Project contract'],['group_internship','Group internship'],['whole_team_hire','Whole-team hire']] }/>
         <Field name="title" label="Offer title" required max={100}/><Field name="compensation" label="Compensation terms" max={200}/><Area name="message" label="Message to the team" required max={3000}/>
       </Form>
     </Confirm>}

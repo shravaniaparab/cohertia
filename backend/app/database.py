@@ -32,8 +32,15 @@ def db_session(db_path: Path | None = None) -> Generator[sqlite3.Connection, Non
         conn.close()
 
 
+def journal_mode(version: tuple[int, ...] = sqlite3.sqlite_version_info) -> str:
+    # SQLite documents a WAL-reset corruption race in older builds.
+    fixed = version >= (3, 51, 3) or (3, 50, 7) <= version < (3, 51, 0) or (3, 44, 6) <= version < (3, 45, 0)
+    return "WAL" if fixed else "DELETE"
+
+
 def init_db(db_path: Path | None = None) -> None:
     with db_session(db_path) as conn:
+        conn.execute(f"PRAGMA journal_mode={journal_mode()}").fetchone()
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -294,7 +301,6 @@ def init_db(db_path: Path | None = None) -> None:
         )
 
     with db_session(db_path) as conn:
-        conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY)")
         for migration in sorted(Path(__file__).with_name("migrations").glob("*.sql")):
             conn.execute("BEGIN IMMEDIATE")

@@ -1,6 +1,6 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, Check, X } from 'lucide-react';
-import { request } from '../api';
+import { ApiError, request } from '../api';
 
 export function Brand({ href = '#' }: { href?: string }) {
   return <a href={href} className="brand"><span className="brand-symbol" aria-hidden="true"><i/><i/><i/></span>Cohertia</a>;
@@ -71,7 +71,25 @@ export function Form({ submit, children, button = 'Save changes', reset = false,
     event.preventDefault();
     const element = event.currentTarget;
     const fields = new FormData(element);
-    void action.run(async () => { await submit(fields); if (reset) element.reset(); }, success);
+    void action.run(async () => {
+      try {
+        await submit(fields);
+        if (reset) element.reset();
+      } catch (error) {
+        if (error instanceof ApiError) {
+          for (const issue of error.fields) {
+            const input = element.elements.namedItem(issue.field.split('.')[0]);
+            if (input instanceof HTMLInputElement || input instanceof HTMLSelectElement || input instanceof HTMLTextAreaElement) {
+              input.setCustomValidity(issue.message);
+              input.addEventListener('input', () => input.setCustomValidity(''), {once:true});
+              requestAnimationFrame(() => { input.focus(); input.reportValidity(); });
+              break;
+            }
+          }
+        }
+        throw error;
+      }
+    }, success);
   }
   return <form className="stack form" onSubmit={submitForm}>
     <fieldset disabled={action.pending} className="stack">{children}<button className="button" type="submit">{action.pending ? 'Submitting…' : button}</button></fieldset>

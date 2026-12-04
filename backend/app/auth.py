@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import hashlib
 import secrets
 import time
+from threading import BoundedSemaphore
 from typing import Annotated
 from uuid import uuid4
 
@@ -11,11 +12,14 @@ from fastapi import Depends, HTTPException, Request, Response
 
 from .config import secure_cookies
 from .database import db_session
+from .services.mail import enqueue, queue_notification
 
 COOKIE = "cohertia_session"
 SESSION_IDLE = 7 * 86400
 SESSION_MAX = 30 * 86400
+RECENT_AUTH_WINDOW = 600
 passwords = PasswordHasher()
+password_workers = BoundedSemaphore(2)
 dummy_hash = passwords.hash(secrets.token_urlsafe(40))
 
 
@@ -35,24 +39,29 @@ def new_id() -> str:
     return uuid4().hex
 
 
-def rate_limit(request: Request, action: str, budget: int, key: str = "", window: int = 900) -> None:
+def is_recent_auth(account) -> bool:
+    return timestamp() <= account["hard_expires_at"] - SESSION_MAX + RECENT_AUTH_WINDOW
+
+
+def rate_limit(request: Request, action: str, budget: int, key: str = "", window: int = 900, *, include_ip: bool = True) -> None:
     address = request.client.host if request.client else "unknown"
-    keys = [token_hash(f"{action}:ip:{address}")]
+    keys = [token_hash(f"{action}:ip:{address}")] if include_ip else []
     if key:
         keys.append(token_hash(f"{action}:account:{key}"))
     current = timestamp()
     with db_session() as conn:
         conn.execute("DELETE FROM auth_rate_limits WHERE expires_at <= ?", (current,))
-        counts = []
+        retry_after = 0
         for rate_key in keys:
             row = conn.execute(
                 """INSERT INTO auth_rate_limits VALUES (?,1,?) ON CONFLICT(key)
-                   DO UPDATE SET count = count + 1 RETURNING count""",
+                   DO UPDATE SET count = count + 1 RETURNING count,expires_at""",
                 (rate_key, current + window),
             ).fetchone()
-            counts.append(row["count"])
-    if max(counts) > budget:
-        raise HTTPException(429, "Too many attempts. Please try again later.", headers={"Retry-After": str(window)})
+            if row["count"] > budget:
+                retry_after = max(retry_after, row["expires_at"] - current)
+    if retry_after:
+        raise HTTPException(429, f"Please wait {retry_after} seconds before trying again.", headers={"Retry-After": str(retry_after)})
 
 
 def create_account(conn, email: str, password_hash: str | None, verified: bool = False) -> str:
@@ -76,13 +85,18 @@ def create_account(conn, email: str, password_hash: str | None, verified: bool =
     return user_id
 
 
-def create_session(conn, response: Response, user_id: str, maximum: int | None = None) -> None:
+def create_session(conn, response: Response, user_id: str, previous=None) -> None:
     raw = secrets.token_urlsafe(32)
     current = timestamp()
     conn.execute("DELETE FROM auth_sessions WHERE expires_at <= ?", (current,))
-    hard = maximum or current + SESSION_MAX
+    hard = previous["hard_expires_at"] if previous else current + SESSION_MAX
     expires = min(current + SESSION_IDLE, hard)
-    conn.execute("INSERT INTO auth_sessions VALUES (?,?,?,?)", (token_hash(raw), user_id, expires, hard))
+    conn.execute(
+        """INSERT INTO auth_sessions(token_hash,user_id,expires_at,hard_expires_at,session_id,created_at)
+           VALUES (?,?,?,?,?,?)""",
+        (token_hash(raw), user_id, expires, hard, previous["session_id"] if previous else new_id(),
+         previous["created_at"] if previous else current),
+    )
     response.set_cookie(COOKIE, raw, max_age=expires-current, httponly=True, secure=secure_cookies(), samesite="lax", path="/")
 
 
@@ -92,7 +106,7 @@ def session_account(request: Request):
         return None
     with db_session() as conn:
         return conn.execute(
-            """SELECT a.*, s.token_hash, s.expires_at, s.hard_expires_at
+            """SELECT a.*, s.token_hash, s.expires_at, s.hard_expires_at, s.session_id
                FROM auth_sessions s JOIN accounts a ON a.user_id=s.user_id
                WHERE s.token_hash=? AND s.expires_at > ?""",
             (token_hash(raw), timestamp()),
@@ -118,6 +132,12 @@ def require_recruiter(account=Depends(require_verified)):
     return account
 
 
+def require_organiser(account=Depends(require_verified)):
+    if account["organiser_status"] != "approved":
+        raise HTTPException(403, "Organiser approval is required.")
+    return account
+
+
 def require_reviewer(account=Depends(require_verified)):
     if not account["reviewer"]:
         raise HTTPException(403, "Reviewer access is required.")
@@ -127,14 +147,28 @@ def require_reviewer(account=Depends(require_verified)):
 Account = Annotated[object, Depends(require_account)]
 Verified = Annotated[object, Depends(require_verified)]
 Recruiter = Annotated[object, Depends(require_recruiter)]
+Organiser = Annotated[object, Depends(require_organiser)]
 Reviewer = Annotated[object, Depends(require_reviewer)]
 
 
 def check_password(stored: str | None, password: str) -> bool:
+    if not password_workers.acquire(timeout=3):
+        raise HTTPException(503, "Sign-in is busy. Try again shortly.")
     try:
         return passwords.verify(stored or dummy_hash, password) and stored is not None
     except VerificationError:
         return False
+    finally:
+        password_workers.release()
+
+
+def hash_password(password: str) -> str:
+    if not password_workers.acquire(timeout=3):
+        raise HTTPException(503, "Account setup is busy. Try again shortly.")
+    try:
+        return passwords.hash(password)
+    finally:
+        password_workers.release()
 
 
 def require_member(conn, team_id: str, user_id: str):
@@ -149,3 +183,9 @@ def notify(conn, user_id: str, kind: str, message: str) -> None:
         "INSERT INTO notifications(id,user_id,kind,message,created_at) VALUES (?,?,?,?,?)",
         (new_id(), user_id, kind, message, now()),
     )
+    queue_notification(conn, user_id, kind, message)
+
+
+def security_notice(conn, user_id: str, kind: str, message: str) -> None:
+    notify(conn, user_id, "security", message)
+    enqueue(conn, kind, message, "settings", user_id=user_id)

@@ -1,4 +1,5 @@
 import os
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import tempfile
 import unittest
@@ -62,6 +63,180 @@ class CohertiaAPI(unittest.TestCase):
             self.assertEqual(response.status_code,200,response.text)
         self.assertEqual(client.post("/api/users/me/onboarding/career/skip").status_code,200)
         self.assertTrue(client.post("/api/users/me/onboarding/complete").json()["onboarded"])
+
+    def test_role_workspaces_require_independent_approval(self):
+        builder, _, _ = self.register("role-builder")
+        recruiter, recruiter_id, _ = self.register("role-recruiter")
+        organiser, organiser_id, _ = self.register("role-organiser")
+        reviewer, reviewer_id, _ = self.register("role-reviewer")
+        with database.db_session() as conn:
+            conn.execute("UPDATE accounts SET reviewer=1 WHERE user_id=?", (reviewer_id,))
+        affiliation = {"organisation": "Example Association", "name": "Test representative", "designation": "Lead",
+                       "official_email": "contact@example.org", "website": "https://example.org", "evidence": "Public directory listing"}
+        request = {**affiliation, "description": "An organisation running workshops"}
+        challenge = {"title": "Build a test project", "domain": "Education", "problem_statement": "Prototype a learning tool.",
+                     "source": "organisation"}
+        self.assertEqual(builder.get("/api/recruitment/discover").status_code, 403)
+        self.assertEqual(builder.post("/api/hackathons", json=challenge).status_code, 403)
+        self.assertEqual(organiser.post("/api/workspaces/organiser/application", json=request).status_code, 202)
+        self.assertEqual(recruiter.post("/api/workspaces/recruiter/application", json={**affiliation, "affiliation": "Employee"}).status_code, 202)
+        self.assertTrue(organiser.get("/api/auth/me").json()["onboarded"])
+        self.assertFalse(organiser.get("/api/auth/me").json()["builder_ready"])
+        self.assertEqual(organiser.put("/api/workspaces/active", json={"workspace": "organiser"}).status_code, 403)
+        self.assertEqual(organiser.post("/api/hackathons", json=challenge).status_code, 403)
+        self.assertEqual(organiser.get("/api/workspaces/organiser/verification").status_code, 403)
+        self.assertEqual(reviewer.get("/api/workspaces/organiser/verification").json()[0]["user_id"], organiser_id)
+        decision = {"decision": "approved", "notes": "Affiliation confirmed in a test fixture."}
+        self.assertEqual(reviewer.post(f"/api/workspaces/organiser/verification/{organiser_id}", json=decision).status_code, 200)
+        self.assertEqual(reviewer.post(f"/api/recruitment/verification/{recruiter_id}", json={"decision": "approved"}).status_code, 200)
+        self.assertEqual(recruiter.get("/api/auth/me").json()["available_workspaces"], ["recruiter"])
+        self.assertEqual(recruiter.get("/api/recruitment/discover").status_code, 200)
+        self.assertEqual(recruiter.post("/api/hackathons", json=challenge).status_code, 403)
+        self.assertEqual(organiser.get("/api/recruitment/discover").status_code, 403)
+        self.assertEqual(organiser.post("/api/hackathons", json=challenge).status_code, 201)
+        self.assertEqual(organiser.get("/api/workspaces/organiser/overview").json()["events"][0]["title"], challenge["title"])
+        self.assertEqual(organiser.post("/api/workspaces/organiser/application", json={**request, "organisation": "Other organisation"}).status_code, 409)
+        self.onboard(organiser, "Test builder")
+        self.assertEqual(organiser.put("/api/workspaces/active", json={"workspace": "builder"}).status_code, 200)
+        self.assertEqual(organiser.get("/api/auth/me").json()["available_workspaces"], ["builder", "organiser"])
+
+    def test_reviewed_external_challenge_lifecycle(self):
+        builder, _, _ = self.register("challenge-builder")
+        reviewer, reviewer_id, _ = self.register("challenge-reviewer")
+        with database.db_session() as conn:
+            conn.execute("UPDATE accounts SET reviewer=1 WHERE user_id=?", (reviewer_id,))
+        link = "https://www.spaceappschallenge.org/2025/challenges/a-world-away-hunting-for-exoplanets-with-ai"
+        listing = {"title": "A World Away: Hunting for Exoplanets with AI", "source_platform": "NASA Space Apps Challenge",
+                   "organiser": "NASA", "official_url": link + "/", "domain": "Space technology", "archived": True}
+        submission = builder.post("/api/challenges/submissions", json=listing)
+        self.assertEqual(submission.status_code, 202, submission.text)
+        self.assertEqual(builder.get("/api/challenges").json(), [])
+        self.assertEqual(self.client.get("/api/public/challenges?archived=true").json(), [])
+        self.assertEqual(builder.get("/api/challenges/submissions/review").status_code, 403)
+        self.assertEqual(builder.post("/api/challenges/submissions", json={**listing, "official_url": link + "?utm_source=test"}).status_code, 409)
+        self.assertEqual(reviewer.get("/api/challenges/submissions/review").json()[0]["listing"]["organiser"], "NASA")
+        approval = reviewer.post(f"/api/challenges/submissions/{submission.json()['id']}/review",
+                                 json={"decision": "approved", "notes": "Checked the official challenge archive."})
+        self.assertEqual(approval.status_code, 200, approval.text)
+        item = builder.get("/api/challenges?status=archived&source=NASA").json()[0]
+        self.assertEqual(item["official_url"], link)
+        self.assertEqual(item["source_platform"], "NASA Space Apps Challenge")
+        self.assertEqual(item["organiser"], "NASA")
+        self.assertIsNone(item["registration_url"])
+        self.assertIsNone(item["format"])
+        self.assertTrue(item["last_verified_at"])
+        self.assertEqual(builder.get("/api/challenges?status=active").json(), [])
+        self.assertEqual(self.client.get("/api/public/challenges").json(), [])
+        public = self.client.get("/api/public/challenges?archived=true&q=NASA").json()[0]
+        self.assertEqual(public["official_url"], link)
+        self.assertNotIn("saved", public)
+        self.assertNotIn("reasons", public)
+        self.assertNotIn("user_id", public)
+        self.assertEqual(self.client.put(f"/api/challenges/{item['id']}/saved").status_code, 401)
+        saved = f"/api/challenges/{item['id']}/saved"
+        self.assertTrue(builder.put(saved).json()["saved"])
+        self.assertTrue(builder.get("/api/challenges?saved=true").json()[0]["saved"])
+        self.assertEqual(reviewer.get("/api/challenges?saved=true").json(), [])
+        self.assertFalse(builder.delete(saved).json()["saved"])
+        self.assertEqual(builder.get("/api/challenges?saved=true").json(), [])
+
+    def test_challenge_matching_selects_complementary_opted_in_members(self):
+        builder, _, _ = self.register("match-anchor")
+        peer, _, _ = self.register("match-similar")
+        frontend, _, _ = self.register("match-complement")
+        self.onboard(builder, "Backend anchor")
+        self.onboard(peer, "Backend peer")
+        self.onboard(frontend, "Frontend peer", track="frontend")
+        created = builder.post("/api/hackathons", json={"title":"Education challenge", "domain":"Education", "source":"community",
+            "problem_statement":"Publish an accessible learning tool.", "required_tracks":["backend","frontend"], "desired_skills":["Python","React"]})
+        challenge_id = created.json()["id"]
+        interest = f"/api/matching/challenges/{challenge_id}/interest"
+        search = f"/api/matching/search?challenge_id={challenge_id}"
+        self.assertEqual(builder.put(interest, json={"team_size":2}).status_code, 200)
+        self.assertEqual(frontend.post("/api/matching/pool").status_code, 200)
+        self.assertEqual(builder.post(search).json()["state"], "waiting")
+        for person in (peer,frontend):
+            self.assertTrue(person.put(interest, json={"team_size":2}).json()["interested"])
+        result = builder.post(search)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["state"], "proposed")
+        proposal = builder.get("/api/matching").json()["proposals"][0]
+        self.assertEqual(proposal["challenge_title"], "Education challenge")
+        self.assertEqual({member["name"] for member in proposal["members"]}, {"Backend anchor", "Frontend peer"})
+        decision = f"/api/matching/proposals/{proposal['id']}/decision"
+        self.assertEqual(peer.post(decision, json={"decision":"accepted"}).status_code, 404)
+        self.assertEqual(builder.get("/api/teams").json(), [])
+        team = frontend.post(decision, json={"decision":"accepted"}).json()["team_id"]
+        self.assertEqual(builder.get("/api/teams").json()[0]["hackathon_id"], challenge_id)
+        self.assertEqual(peer.get(f"/api/challenges?team_id={team}").status_code, 404)
+        recommendations = frontend.get(f"/api/challenges?team_id={team}&recommended=true").json()
+        self.assertEqual(recommendations[0]["id"], challenge_id)
+        self.assertIn("Matches your interest in Education", recommendations[0]["reasons"])
+
+    def test_organiser_event_and_partnership_workflows(self):
+        organiser, organiser_id, _ = self.register("event-owner")
+        reviewer, reviewer_id, _ = self.register("event-reviewer")
+        builder, _, _ = self.register("event-builder")
+        teammate, _, _ = self.register("event-teammate")
+        self.onboard(builder, "Event builder")
+        self.onboard(teammate, "Event teammate", track="frontend")
+        with database.db_session() as conn:
+            conn.execute("UPDATE accounts SET reviewer=1 WHERE user_id=?", (reviewer_id,))
+        affiliation = {"organisation":"Example Organisation", "name":"Event lead", "designation":"Programme lead",
+                       "official_email":"contact@example.org", "website":"https://example.org", "evidence":"Directory listing",
+                       "description":"An event affiliation fixture"}
+        self.assertEqual(organiser.post("/api/workspaces/organiser/application", json=affiliation).status_code, 202)
+        data = {"title":"Example event", "domain":"Education", "summary":"Build accessible educational resources.",
+                "eligibility":"Open to test participants", "format":"online", "team_min":1, "team_max":4,
+                "registration_deadline":(datetime.now(UTC)+timedelta(days=1)).isoformat(),
+                "submission_deadline":(datetime.now(UTC)+timedelta(days=2)).isoformat()}
+        self.assertEqual(organiser.post("/api/events", json=data).status_code, 403)
+        approval = {"decision":"approved", "notes":"Confirmed the fixture affiliation."}
+        self.assertEqual(reviewer.post(f"/api/workspaces/organiser/verification/{organiser_id}", json=approval).status_code, 200)
+        result = organiser.post("/api/events", json=data)
+        self.assertEqual(result.status_code, 201, result.text)
+        event = '/api/events/' + result.json()['id']
+        self.assertEqual(builder.get(event+'/manage').status_code, 403)
+        statement = organiser.post(event+'/statements', json={"title":"Improve accessibility", "summary":"Make a keyboard-accessible demo."})
+        self.assertEqual(statement.status_code, 201, statement.text)
+        self.assertEqual(builder.post(event+'/registrations', json={"statement_id":statement.json()['id']}).status_code, 201)
+        self.assertEqual(builder.post(event+'/registrations', json={"statement_id":statement.json()['id']}).status_code, 201)
+        registrations = organiser.get(event+'/manage').json()['registrations']
+        self.assertEqual(len(registrations), 1)
+        self.assertEqual(organiser.put(event+f"/registrations/{registrations[0]['id']}/completion", json={"achievement":"Participant"}).status_code, 200)
+        self.assertEqual(builder.get(event).json()['achievements'], ['Participant'])
+        self.assertEqual(reviewer.get(event+'/judging').status_code, 404)
+        self.assertEqual(organiser.post(event+'/judges', json={"email":"event-reviewer@example.org"}).status_code, 201)
+        self.assertEqual(reviewer.get(event+'/judging').status_code, 200)
+        self.assertEqual(builder.get(event+'/judging').status_code, 404)
+        for participant in (builder,teammate):
+            self.assertEqual(participant.post("/api/matching/pool").status_code, 200)
+        proposal = builder.post("/api/matching/search").json()["id"]
+        team_id = teammate.post(f"/api/matching/proposals/{proposal}/decision",json={"decision":"accepted"}).json()["team_id"]
+        team = f"/api/teams/{team_id}"
+        linked = builder.put(team+"/project",json={"name":"Test team","title":"Learning tool","objectives":"Produce an accessible demo.",
+                                                  "hackathon_id":result.json()["id"]})
+        self.assertEqual(linked.status_code, 200, linked.text)
+        self.assertEqual(builder.post(event+"/registrations",json={"team_id":team_id,"statement_id":statement.json()["id"]}).status_code, 201)
+        submission = teammate.post(team+"/submissions",json={"title":"Learning tool","summary":"An accessible test project.",
+                                                              "repo_url":"https://example.org/project"})
+        self.assertEqual(submission.status_code, 201, submission.text)
+        submission_id = submission.json()["id"]
+        self.assertEqual(reviewer.get(event+"/judging").json()["submissions"][0]["id"],submission_id)
+        score = {"innovation_score":7,"execution_score":8,"impact_score":7,"comments":"A useful mock evaluation for the isolated event test."}
+        self.assertEqual(builder.put(event+f"/judging/{submission_id}",json=score).status_code,404)
+        self.assertEqual(reviewer.put(event+f"/judging/{submission_id}",json=score).status_code,200)
+        self.assertEqual(organiser.get(event+'/manage').json()['evaluations'][0]['execution_score'],8)
+        self.assertEqual(organiser.post(event+'/announcements', json={"title":"Event update","body":"The fixture event is now open."}).status_code, 201)
+        self.assertEqual(builder.get(event).json()['announcements'][0]['title'], 'Event update')
+        partnership = self.client.post('/api/events/partnerships', json={"organisation_name":"Example Organisation", "website":"https://example.org",
+            "contact_name":"Test contact", "contact_email":"contact@example.org", "goals":"Coordinate an education event."})
+        self.assertEqual(partnership.status_code, 202, partnership.text)
+        self.assertEqual(builder.get('/api/events/partnerships/review').status_code, 403)
+        self.assertEqual(reviewer.get('/api/events/partnerships/review').json()[0]['id'], partnership.json()['id'])
+        review_url = f"/api/events/partnerships/{partnership.json()['id']}/review"
+        self.assertEqual(reviewer.post(review_url, json=approval).json()['status'], 'approved')
+        self.assertEqual(reviewer.post(review_url, json=approval).status_code, 404)
 
     def test_registration_tokens_and_sessions(self):
         self.assertEqual(self.client.get("/api/health").status_code,200)
@@ -259,8 +434,11 @@ class CohertiaAPI(unittest.TestCase):
         self.assertEqual(employer.get("/api/recruitment/discover").json()["teams"],[])
         b.put("/api/users/me/privacy",json=share).raise_for_status()
         self.assertEqual(employer.get("/api/recruitment/discover").json()["teams"][0]["id"],team)
+        self.assertEqual(employer.put(f"/api/recruitment/pipeline/shortlist/team/{team}",json={}).status_code,200)
+        self.assertEqual(employer.get("/api/recruitment/pipeline/shortlist").json()[0]["target_id"],team)
         offer = employer.post("/api/recruitment/offers",json={
             "team_id":team,"title":"Project collaboration","message":"Would the team like to discuss a paid collaboration?",
+            "engagement_type":"group_internship",
         })
         self.assertEqual(offer.status_code,201,offer.text)
         offer_id = offer.json()["id"]
@@ -276,6 +454,7 @@ class CohertiaAPI(unittest.TestCase):
         self.assertEqual(formed["team_id"],team)
         self.assertEqual({item["user_id"] for item in a.get("/api/teams").json()[0]["members"]},{aid,cid})
         self.assertEqual(employer.get("/api/recruitment/discover").json()["teams"],[])
+        self.assertEqual(employer.get("/api/recruitment/pipeline/shortlist").json(),[])
 
     def test_recruiter_approval_listing_and_evidence_consent(self):
         a,aid,_ = self.register("candidate")
@@ -319,6 +498,31 @@ class CohertiaAPI(unittest.TestCase):
         self.assertEqual(second.post(f"/api/verification/disputes/{dispute_id}/resolve",json=resolution).status_code,200)
         self.assertEqual(len(r.get("/api/recruitment/discover").json()["candidates"]),1)
         listing_id = published.json()["id"]
+        pipeline = "/api/recruitment/pipeline"
+        requirements = r.get(f"{pipeline}/recommendations?opportunity_id={listing_id}").json()
+        self.assertEqual(requirements['candidates'][0]['covered_skills'], ['Python'])
+        self.assertEqual(requirements['teams'], [])
+        self.assertEqual(a.get(f"{pipeline}/shortlist").status_code, 403)
+        shortlist = f"{pipeline}/shortlist/candidate/{aid}"
+        self.assertEqual(r.put(shortlist,json={"stage":"interviewing","notes":"Discuss contributing to the project."}).status_code,200)
+        self.assertEqual(r.put(shortlist,json={}).status_code,200)
+        self.assertEqual(r.get(f"{pipeline}/shortlist").json()[0]['stage'], 'interviewing')
+        proposal = {"candidate_id":aid,"opportunity_id":listing_id,"title":"Python position","message":"We would like to discuss the published role."}
+        offered = r.post(f"{pipeline}/individual-offers",json=proposal)
+        self.assertEqual(offered.status_code,201,offered.text)
+        self.assertEqual(r.post(f"{pipeline}/individual-offers",json=proposal).status_code,409)
+        decision = f"{pipeline}/individual-offers/{offered.json()['id']}/decision"
+        self.assertEqual(reviewer.post(decision,json={"decision":"accepted"}).status_code,404)
+        self.assertEqual(a.get(f"{pipeline}/individual-offers").json()[0]['direction'], 'received')
+        self.assertEqual(a.post(decision,json={"decision":"accepted"}).json()['status'], 'accepted')
+        another = r.post(f"{pipeline}/individual-offers",json={**proposal,"title":"Follow-up position"})
+        self.assertEqual(another.status_code,201,another.text)
+        self.assertEqual(a.put("/api/users/me/privacy",json={"share_candidate":False,"share_evidence":True,"share_team":False}).status_code,200)
+        self.assertEqual(r.get(f"{pipeline}/shortlist").json(),[])
+        sent = r.get(f"{pipeline}/individual-offers").json()
+        self.assertIsNone(sent[0]['candidate_name'])
+        self.assertEqual(next(offer for offer in sent if offer['id']==another.json()['id'])['status'],'withdrawn')
+        self.assertEqual(r.post(f"{pipeline}/individual-offers",json=proposal).status_code,404)
         self.assertEqual(a.post(f"/api/recruitment/opportunities/{listing_id}/close").status_code,403)
         self.assertEqual(r.get("/api/recruitment/my-opportunities").json()[0]["id"],listing_id)
         self.assertEqual(r.post(f"/api/recruitment/opportunities/{listing_id}/close").status_code,200)

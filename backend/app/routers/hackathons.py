@@ -46,15 +46,15 @@ def create(payload: Challenge, account: Verified):
     user_id = account["user_id"]
     if payload.source in {"platform","ai_generated"} and not account["reviewer"]:
         raise HTTPException(403,"Only platform reviewers can publish with this source.")
-    if payload.source == "organisation" and account["recruiter_status"] != "approved":
-        raise HTTPException(403,"Organisation verification is required.")
-    if payload.source == "external" and not payload.external_url:
-        raise HTTPException(422,"Provide the external event link.")
+    if payload.source == "organisation" and account["organiser_status"] != "approved":
+        raise HTTPException(403,"Organiser approval is required.")
+    if payload.source == "external":
+        raise HTTPException(422,"Submit the official link for source review from Discover challenges.")
     identifier = new_id()
     with db_session() as conn:
         publisher = conn.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()[0]
         if payload.source == "organisation":
-            publisher = conn.execute("SELECT organisation FROM recruiter_requests WHERE user_id=?", (user_id,)).fetchone()[0]
+            publisher = conn.execute("SELECT organisation FROM organiser_requests WHERE user_id=?", (user_id,)).fetchone()[0]
         conn.execute("""INSERT INTO hackathons(id,title,organizer,kind,domain,description,problem_statement,
                         required_tracks_json,desired_skills_json,prize_pool,deadline,is_external,external_url,created_at)
                         VALUES (?,?,?,?,?,'',?,?,?,'',?,?,?,?)""",

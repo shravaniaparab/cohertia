@@ -49,6 +49,8 @@ class Offer(Input):
     message: str = Field(min_length=10,max_length=3000)
     compensation: str = Field(default="",max_length=200)
     team_id: str
+    opportunity_id: str | None = None
+    engagement_type: Literal['project_contract','group_internship','whole_team_hire'] = 'project_contract'
 
 
 @router.post("/verification",status_code=202)
@@ -251,10 +253,14 @@ def offer(payload: Offer,account: Recruiter):
         conn.execute("BEGIN IMMEDIATE")
         if not any(team["id"]==payload.team_id for team in shared_teams(conn)):
             raise HTTPException(404,"This team is unavailable for recruiting.")
+        if payload.opportunity_id and not conn.execute("""SELECT 1 FROM opportunities o JOIN published_opportunities p ON p.opportunity_id=o.id
+            WHERE o.id=? AND p.publisher_id=? AND o.status='open' AND o.target_mode IN ('team','both')""",
+            (payload.opportunity_id,account['user_id'])).fetchone():
+            raise HTTPException(404,'Open team listing not found.')
         org = conn.execute("SELECT organisation FROM recruiter_requests WHERE user_id=?", (account["user_id"],)).fetchone()[0]
-        conn.execute("""INSERT INTO team_recruitment_offers(id,org_name,title,engagement_type,team_id,compensation,message,
-                        status,member_consents_json,created_at) VALUES (?,?,?,'project_contract',?,?,?,'awaiting_member_consent','{}',?)""",
-                     (identifier,org,payload.title,payload.team_id,payload.compensation,payload.message,now()))
+        conn.execute("""INSERT INTO team_recruitment_offers(id,org_name,title,engagement_type,team_id,compensation,message,opportunity_id,
+                        status,member_consents_json,created_at) VALUES (?,?,?,?,?,?,?,?,'awaiting_member_consent','{}',?)""",
+                     (identifier,org,payload.title,payload.engagement_type,payload.team_id,payload.compensation,payload.message,payload.opportunity_id,now()))
         conn.execute("INSERT INTO organisation_team_offers VALUES (?,?)", (identifier,account["user_id"]))
         for member in conn.execute("SELECT user_id FROM team_members WHERE team_id=?", (payload.team_id,)):
             conn.execute("INSERT INTO team_offer_decisions(offer_id,user_id) VALUES (?,?)", (identifier,member[0]))

@@ -1,15 +1,16 @@
 from datetime import datetime
+from functools import lru_cache
 from typing import Annotated, Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
 
-from ..auth import Verified, now
+from ..auth import Verified, is_recent_auth, now, security_notice
 from ..database import db_session, jdumps, jloads
 
 router = APIRouter(prefix="/api/users", tags=["profiles"])
-Role = Literal["student","developer","designer","researcher","recruiter","organiser"]
+Role = Literal["student","developer","designer","researcher","working_professional","other","recruiter","organiser"]
 Track = Literal["backend","frontend","ai_ml","product_design","devops_security","leadership_ops"]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)]
@@ -28,7 +29,7 @@ class Skill(Input):
 
 
 class Roles(Input):
-    roles: list[Role] = Field(min_length=1, max_length=6)
+    roles: list[Role] = Field(min_length=1, max_length=8)
 
 
 class Personal(Input):
@@ -92,6 +93,37 @@ OPTIONAL = {"integration","career"}
 SELF_RATINGS = {"learning": 1, "practising": 2, "experienced": 4, "advanced": 5}
 
 
+@lru_cache(maxsize=1)
+def _timezone_catalog(ref: datetime) -> list[dict]:
+    items = []
+    for tz_name in sorted(available_timezones()):
+        if tz_name.startswith(("Etc/", "SystemV/", "posix/", "right/")) and tz_name != "Etc/UTC":
+            continue
+        try:
+            zi = ZoneInfo(tz_name)
+            dt = ref.astimezone(zi)
+            offset = dt.utcoffset()
+            if offset is None:
+                continue
+            mins = int(offset.total_seconds() // 60)
+            sign = "+" if mins >= 0 else "-"
+            abs_m = abs(mins)
+            utc_str = f"UTC{sign}{abs_m // 60:02d}:{abs_m % 60:02d}"
+            abbr = dt.tzname() or ""
+            friendly = tz_name.replace("_", " ").replace("/", " / ")
+            label_text = f"{friendly} ({utc_str}{', ' + abbr if abbr and abbr != utc_str else ''})"
+            items.append({"id": tz_name, "label": label_text, "offset_minutes": mins})
+        except (ZoneInfoNotFoundError, ValueError):
+            continue
+    items.sort(key=lambda x: (x["offset_minutes"], x["id"]))
+    return items
+
+
+@router.get("/timezones")
+def list_timezones():
+    return _timezone_catalog(datetime.now().astimezone().replace(minute=0, second=0, microsecond=0))
+
+
 def profile(conn, user_id: str) -> dict:
     row = conn.execute(
         """SELECT u.name,u.headline,p.* FROM profile_details p JOIN users u ON u.id=p.user_id
@@ -132,7 +164,7 @@ def save_section(conn, user_id: str, section: str, value: Input):
         try:
             offset = datetime.now(ZoneInfo(value.timezone)).utcoffset().total_seconds() / 3600
         except (ValueError, ZoneInfoNotFoundError):
-            raise HTTPException(422, "Choose a valid IANA time zone, such as Europe/London.") from None
+            raise HTTPException(422, [{"field": "timezone", "message": "Choose a time zone from the suggestions."}]) from None
         conn.execute("UPDATE users SET name=?,headline=?,bio=?,country=?,timezone_offset=?,experience_years=?,updated_at=? WHERE id=?",
                      (value.name,value.headline,value.bio,value.country,offset,value.experience_years,now(),user_id))
     elif section == "skills":
@@ -224,6 +256,9 @@ def update_privacy(payload: Privacy, account: Verified):
         conn.execute("BEGIN IMMEDIATE")
         conn.execute("UPDATE profile_details SET share_candidate=?,share_evidence=?,share_team=? WHERE user_id=?",
                      (payload.share_candidate,payload.share_evidence,payload.share_team,account["user_id"]))
+        if not payload.share_candidate or not payload.share_evidence:
+            conn.execute("UPDATE individual_offers SET status='withdrawn',responded_at=? WHERE status='pending' AND candidate_id=?",
+                         (now(),account['user_id']))
         if not payload.share_team:
             conn.execute("""UPDATE team_recruitment_offers SET status='cancelled' WHERE status='awaiting_member_consent'
                             AND team_id IN (SELECT team_id FROM team_members WHERE user_id=?)""", (account["user_id"],))
@@ -232,11 +267,15 @@ def update_privacy(payload: Privacy, account: Verified):
 
 @router.delete("/me/integrations/{provider}")
 def disconnect(provider: Literal["github","google"], account: Verified):
+    if not is_recent_auth(account):
+        raise HTTPException(403, "Sign out and sign in again before disconnecting a provider.")
     with db_session() as conn:
         conn.execute("BEGIN IMMEDIATE")
         if not conn.execute("SELECT password_hash FROM accounts WHERE user_id=?", (account["user_id"],)).fetchone()["password_hash"]:
             other = conn.execute("SELECT 1 FROM external_accounts WHERE user_id=? AND provider<>?", (account["user_id"],provider)).fetchone()
             if not other:
                 raise HTTPException(409, "Set a password or connect another sign-in provider first.")
-        conn.execute("DELETE FROM external_accounts WHERE user_id=? AND provider=?", (account["user_id"],provider))
+        removed = conn.execute("DELETE FROM external_accounts WHERE user_id=? AND provider=?", (account["user_id"],provider))
+        if removed.rowcount:
+            security_notice(conn, account["user_id"], "provider_disconnected", f"{provider.title()} was disconnected from your Cohertia account.")
         return profile(conn, account["user_id"])

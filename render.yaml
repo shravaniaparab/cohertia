@@ -1,0 +1,45 @@
+services:
+  - type: web
+    name: cohertia
+    runtime: docker
+    branch: cohertia-ecosystem-v2
+    plan: starter
+    region: singapore
+    numInstances: 1
+    autoDeployTrigger: "off"
+    healthCheckPath: /api/health
+    disk:
+      name: cohertia-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: COHERTIA_ENV
+        value: production
+      - key: COHERTIA_DATA_MOUNT
+        value: /var/data
+      - key: COHERTIA_DB
+        value: /var/data/cohertia/cohertia.db
+      - key: COHERTIA_SMTP_HOST
+        value: smtp.resend.com
+      - key: COHERTIA_SMTP_PORT
+        value: "465"
+      - key: COHERTIA_SMTP_TLS
+        value: ssl
+      - key: COHERTIA_SMTP_USER
+        value: resend
+      - key: COHERTIA_SMTP_FROM
+        sync: false
+      - key: COHERTIA_SMTP_PASSWORD
+        sync: false
+      - key: COHERTIA_GOOGLE_CLIENT_ID
+        sync: false
+      - key: COHERTIA_GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: COHERTIA_GITHUB_CLIENT_ID
+        sync: false
+      - key: COHERTIA_GITHUB_CLIENT_SECRET
+        sync: false
+      - key: COHERTIA_OPERATOR_NAME
+        sync: false
+      - key: COHERTIA_SUPPORT_EMAIL
+        sync: false
